@@ -1,13 +1,14 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CalendarEvent } from '../../types';
-import { apiPost, resolveAvatarUrl } from '../../api';
+import { apiPost } from '../../api';
 import { FormErrorAlert } from '../../components/FormErrorAlert';
-import { Button, Card, Input } from '../../components/ui';
-import { buildCalendarCells, buildScheduleGroups } from './calendarUtils';
+import { Button, Card, Input, PageContainer, PillButton, UserAvatar } from '../../components/ui';
+import { buildCalendarCells, buildScheduleGroups, CalendarCell } from './calendarUtils';
 import { CalendarMonthView } from './components/CalendarMonthView';
 import { CalendarScheduleView } from './components/CalendarScheduleView';
 import { CalendarEventModal } from './components/CalendarEventModal';
+import { CalendarDayModal } from './components/CalendarDayModal';
 
 export const CalendarView: React.FC = () => {
   const { data, refresh, showToast, isParent, setActiveView } = useApp();
@@ -18,20 +19,22 @@ export const CalendarView: React.FC = () => {
     return 'month';
   });
   const [selectedEvent, setSelectedEvent] = useState<CalendarEvent | null>(null);
+  const [dayModalCell, setDayModalCell] = useState<CalendarCell | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [personFilter, setPersonFilter] = useState<string>('all');
 
-  // Settings form state (for initial onboarding when calendar has not been setup)
   const gcal = data?.google_calendar;
   const [icalUrlInput, setIcalUrlInput] = useState(gcal?.ical_url || '');
   const [embedUrlInput, setEmbedUrlInput] = useState(gcal?.embed_url || '');
   const [savingSettings, setSavingSettings] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Calendar month navigation state
   const todayDate = new Date();
   const [currentYear, setCurrentYear] = useState(todayDate.getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(todayDate.getMonth()); // 0-indexed
+  const [currentMonth, setCurrentMonth] = useState(todayDate.getMonth());
+  const [selectedDateIso, setSelectedDateIso] = useState<string>(
+    () => data?.current_date || todayDate.toISOString().slice(0, 10)
+  );
 
   if (!data) return null;
 
@@ -55,7 +58,8 @@ export const CalendarView: React.FC = () => {
       e.person_name?.toLowerCase() === personFilter.toLowerCase()
     );
   });
-  const localToday = data.current_date; // YYYY-MM-DD
+
+  const localToday = data.current_date;
   const hasConfig = Boolean(
     gcal?.ical_url ||
     gcal?.embed_url ||
@@ -100,234 +104,235 @@ export const CalendarView: React.FC = () => {
     }
   };
 
-  const prevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear((y) => y - 1);
+  const selectMonthStart = (year: number, monthIdx: number) => {
+    const mStr = String(monthIdx + 1).padStart(2, '0');
+    const todayPrefix = localToday.slice(0, 7);
+    if (`${year}-${mStr}` === todayPrefix) {
+      setSelectedDateIso(localToday);
     } else {
-      setCurrentMonth((m) => m - 1);
+      setSelectedDateIso(`${year}-${mStr}-01`);
     }
   };
 
+  const prevMonth = () => {
+    const nextY = currentMonth === 0 ? currentYear - 1 : currentYear;
+    const nextM = currentMonth === 0 ? 11 : currentMonth - 1;
+    setCurrentYear(nextY);
+    setCurrentMonth(nextM);
+    selectMonthStart(nextY, nextM);
+  };
+
   const nextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear((y) => y + 1);
-    } else {
-      setCurrentMonth((m) => m + 1);
-    }
+    const nextY = currentMonth === 11 ? currentYear + 1 : currentYear;
+    const nextM = currentMonth === 11 ? 0 : currentMonth + 1;
+    setCurrentYear(nextY);
+    setCurrentMonth(nextM);
+    selectMonthStart(nextY, nextM);
   };
 
   const goToday = () => {
     const now = new Date();
     setCurrentYear(now.getFullYear());
     setCurrentMonth(now.getMonth());
+    setSelectedDateIso(localToday);
   };
 
   const calendarCells = buildCalendarCells(currentYear, currentMonth, events, localToday);
-
   const { scheduleEvents, scheduleGroups } = buildScheduleGroups(events, localToday);
 
-  return (
-    <div style={{ maxWidth: 1400, margin: '0 auto', padding: '16px 20px 64px' }}>
-      {/* Top Header & Navigation Bar */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 16,
-          marginBottom: 18,
-          background: 'rgba(255, 255, 255, 0.04)',
-          backdropFilter: 'blur(12px)',
-          padding: '14px 20px',
-          borderRadius: 16,
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-          <div
-            style={{
-              width: 42,
-              height: 42,
-              borderRadius: 12,
-              background: 'linear-gradient(135deg, #0284c7, #38bdf8)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.35rem',
-              boxShadow: '0 4px 12px rgba(56, 189, 248, 0.25)',
-            }}
-          >
-            📅
-          </div>
-          <div>
-            <h1 style={{ margin: 0, fontSize: '1.45rem', fontWeight: 800, letterSpacing: '-0.02em', color: '#f8fafc' }}>
-              Family Calendar
-            </h1>
-            <p style={{ margin: '2px 0 0', fontSize: '0.82rem', color: '#94a3b8' }}>
-              Synced with Google Calendar
-              {gcal?.last_sync && ` • Last synced ${new Date(gcal.last_sync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
-            </p>
-          </div>
-        </div>
+  const subtitleText = `Synced with Google Calendar${
+    gcal?.last_sync
+      ? ` • Last synced ${new Date(gcal.last_sync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+      : ''
+  }`;
 
-        {/* View Switcher & Action Buttons */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+  const kidsCount = rawEvents.filter(
+    (e) =>
+      (e.person_id !== null && e.person_id !== undefined && kidsIds.has(Number(e.person_id))) ||
+      e.person_name?.toLowerCase() === 'kids'
+  ).length;
+
+  return (
+    <PageContainer
+      id="calendar-section"
+      className="calendar-page-container"
+      title="Family Calendar"
+      subtitle={subtitleText}
+      icon="fas fa-calendar-days"
+      iconClass="section-icon-calendar"
+      badge={events.length}
+      actions={
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={handleSync}
+          disabled={syncing}
+          isLoading={syncing}
+          collapseOnMobile
+          icon={syncing ? undefined : 'fas fa-rotate'}
+          title="Refresh events from Google"
+        >
+          {syncing ? 'Syncing…' : 'Sync Now'}
+        </Button>
+      }
+      toolbar={
+        <div className="calendar-toolbar-wrap">
+          {viewMode !== 'embed' && (
+            <div className="calendar-filter-pills">
+              <PillButton
+                onClick={() => setPersonFilter('all')}
+                icon="fas fa-users"
+                className="member-filter-pill member-filter-all"
+                title={`All Events (${rawEvents.length})`}
+                style={{
+                  padding: '6px 14px',
+                  border: personFilter === 'all' ? '2px solid var(--color-primary)' : '1px solid rgba(148,163,184,0.28)',
+                  background: personFilter === 'all' ? 'var(--color-primary)' : 'rgba(15,23,42,0.45)',
+                  color: personFilter === 'all' ? '#ffffff' : 'var(--cr-text-primary)',
+                  fontWeight: 800,
+                  fontSize: '0.86rem',
+                  boxShadow: personFilter === 'all' ? '0 3px 12px rgba(59,130,246,0.35)' : 'none',
+                }}
+              >
+                All ({rawEvents.length})
+              </PillButton>
+
+              {kidsIds.size > 0 && (
+                <PillButton
+                  onClick={() => setPersonFilter(personFilter === 'kids' ? 'all' : 'kids')}
+                  icon="fas fa-children"
+                  className="member-filter-pill"
+                  title={`Kids (${kidsCount})`}
+                  style={{
+                    padding: '6px 12px',
+                    border: personFilter === 'kids' ? '2px solid #ec4899' : '1px solid rgba(148,163,184,0.28)',
+                    background: personFilter === 'kids' ? 'rgba(236, 72, 153, 0.22)' : 'rgba(15,23,42,0.45)',
+                    color: personFilter === 'kids' ? '#f472b6' : 'var(--cr-text-primary)',
+                    fontWeight: 800,
+                    fontSize: '0.86rem',
+                  }}
+                >
+                  <span className="member-filter-name">Kids</span>
+                  <span
+                    className="member-filter-badge"
+                    style={{
+                      fontSize: '0.74rem',
+                      padding: '1px 7px',
+                      borderRadius: 'var(--radius-pill)',
+                      background: 'rgba(255,255,255,0.12)',
+                      color: '#cbd5e1',
+                      fontWeight: 800,
+                    }}
+                  >
+                    {kidsCount}
+                  </span>
+                </PillButton>
+              )}
+
+              {(data?.family || []).map((m) => {
+                const count = rawEvents.filter(
+                  (e) => String(e.person_id) === String(m.id) || e.person_name?.toLowerCase() === m.name.toLowerCase()
+                ).length;
+                const isSelected = personFilter === String(m.id) || personFilter === m.name;
+                return (
+                  <PillButton
+                    key={m.id}
+                    onClick={() => setPersonFilter(isSelected ? 'all' : String(m.id))}
+                    className="member-filter-pill"
+                    title={`${m.name} (${count})`}
+                    style={{
+                      padding: '4px 12px 4px 6px',
+                      border: isSelected
+                        ? `2px solid ${m.color || '#60a5fa'}`
+                        : '1px solid rgba(148,163,184,0.28)',
+                      background: isSelected ? (m.color || 'rgba(59,130,246,0.28)') : 'rgba(15,23,42,0.45)',
+                      color: isSelected ? '#0f172a' : 'var(--cr-text-primary)',
+                      fontWeight: 800,
+                      fontSize: '0.86rem',
+                      boxShadow: isSelected ? '0 3px 12px rgba(0,0,0,0.28)' : 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 7,
+                    }}
+                  >
+                    <UserAvatar
+                      avatar={m.avatar}
+                      name={m.name}
+                      color={m.color}
+                      size={24}
+                      borderWidth={1.5}
+                    />
+                    <span className="member-filter-name">{m.name}</span>
+                    <span
+                      className="member-filter-badge"
+                      style={{
+                        fontSize: '0.74rem',
+                        padding: '1px 7px',
+                        borderRadius: 'var(--radius-pill)',
+                        background: isSelected ? 'rgba(0,0,0,0.72)' : 'rgba(255,255,255,0.12)',
+                        color: isSelected ? '#f8fafc' : '#cbd5e1',
+                        fontWeight: 800,
+                      }}
+                    >
+                      {count}
+                    </span>
+                  </PillButton>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Segmented View Mode Switcher */}
           <div
             style={{
               display: 'inline-flex',
-              background: 'rgba(0,0,0,0.25)',
-              padding: 4,
-              borderRadius: 'var(--btn-radius)',
-              border: '1px solid var(--color-border-subtle)',
-              gap: 4,
-            }}
-          >
-            <Button
-              variant={viewMode === 'month' ? 'primary' : 'ghost'}
-              size="sm"
-              icon="fas fa-calendar-days"
-              onClick={() => setViewMode('month')}
-            >
-              Month
-            </Button>
-            <Button
-              variant={viewMode === 'schedule' ? 'primary' : 'ghost'}
-              size="sm"
-              icon="fas fa-list-ul"
-              onClick={() => setViewMode('schedule')}
-            >
-              Schedule
-            </Button>
-            <Button
-              variant={viewMode === 'embed' ? 'primary' : 'ghost'}
-              size="sm"
-              icon="fas fa-globe"
-              onClick={() => setViewMode('embed')}
-            >
-              Embed View
-            </Button>
-          </div>
-
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleSync}
-            disabled={syncing}
-            isLoading={syncing}
-            icon={syncing ? undefined : 'fas fa-rotate'}
-            title="Refresh events from Google"
-          >
-            {syncing ? 'Syncing...' : 'Sync Now'}
-          </Button>
-        </div>
-      </div>
-
-      {/* Person Filter Pills Bar */}
-      {viewMode !== 'embed' && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            overflowX: 'auto',
-            paddingBottom: 4,
-            marginBottom: 16,
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setPersonFilter('all')}
-            style={{
-              padding: '6px 14px',
-              borderRadius: 20,
-              border: personFilter === 'all' ? '2px solid #38bdf8' : '1px solid rgba(255,255,255,0.1)',
-              background: personFilter === 'all' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.04)',
-              color: personFilter === 'all' ? '#38bdf8' : '#cbd5e1',
-              fontWeight: 700,
-              fontSize: '0.82rem',
-              cursor: 'pointer',
-              display: 'flex',
               alignItems: 'center',
-              gap: 6,
-              whiteSpace: 'nowrap',
-              transition: 'all 0.12s ease',
+              background: 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid rgba(255, 255, 255, 0.12)',
+              borderRadius: 'var(--radius-pill, 999px)',
+              padding: 3,
+              marginLeft: 'auto',
+              gap: 2,
+              flexShrink: 0,
             }}
           >
-            <span>✨</span> All Events ({rawEvents.length})
-          </button>
-
-          {kidsIds.size > 0 && (
-            <button
-              type="button"
-              onClick={() => setPersonFilter('kids')}
-              style={{
-                padding: '6px 14px',
-                borderRadius: 20,
-                border: personFilter === 'kids' ? '2px solid #ec4899' : '1px solid rgba(255,255,255,0.1)',
-                background: personFilter === 'kids' ? 'rgba(236, 72, 153, 0.2)' : 'rgba(255,255,255,0.04)',
-                color: personFilter === 'kids' ? '#f472b6' : '#cbd5e1',
-                fontWeight: 700,
-                fontSize: '0.82rem',
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                whiteSpace: 'nowrap',
-                transition: 'all 0.12s ease',
-              }}
-            >
-              <span>👧</span> Kids ({rawEvents.filter((e) =>
-                (e.person_id !== null && e.person_id !== undefined && kidsIds.has(Number(e.person_id))) ||
-                e.person_name?.toLowerCase() === 'kids'
-              ).length})
-            </button>
-          )}
-
-          {(data?.family || []).map((m) => {
-            const count = rawEvents.filter(
-              (e) => String(e.person_id) === String(m.id) || e.person_name?.toLowerCase() === m.name.toLowerCase()
-            ).length;
-            const isSelected = personFilter === String(m.id) || personFilter === m.name;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => setPersonFilter(String(m.id))}
-                style={{
-                  padding: '5px 12px',
-                  borderRadius: 20,
-                  border: isSelected ? `2px solid ${m.color || '#3b82f6'}` : '1px solid rgba(255,255,255,0.1)',
-                  background: isSelected ? `${m.color || '#3b82f6'}33` : 'rgba(255,255,255,0.04)',
-                  color: isSelected ? '#ffffff' : '#cbd5e1',
-                  fontWeight: 700,
-                  fontSize: '0.82rem',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  whiteSpace: 'nowrap',
-                  transition: 'all 0.12s ease',
-                }}
-              >
-                <img
-                  src={resolveAvatarUrl(m.avatar)}
-                  alt={m.name}
-                  onError={(e) => {
-                    (e.currentTarget as HTMLImageElement).src = resolveAvatarUrl(null);
+            {(
+              [
+                { id: 'month', label: 'Month', icon: 'fas fa-calendar-days' },
+                { id: 'schedule', label: 'Schedule', icon: 'fas fa-list-ul' },
+                { id: 'embed', label: 'Embed', icon: 'fas fa-globe' },
+              ] as const
+            ).map((tab) => {
+              const active = viewMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setViewMode(tab.id)}
+                  style={{
+                    padding: '5px 12px',
+                    borderRadius: 'var(--radius-pill, 999px)',
+                    border: 'none',
+                    background: active ? 'var(--color-primary, #3b82f6)' : 'transparent',
+                    color: active ? '#ffffff' : 'rgba(255, 255, 255, 0.72)',
+                    fontSize: '0.8rem',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    transition: 'all 0.15s ease',
                   }}
-                  style={{ width: 18, height: 18, borderRadius: '50%', objectFit: 'cover' }}
-                />
-                <span>{m.name}</span>
-                <span style={{ opacity: 0.7, fontSize: '0.75rem' }}>({count})</span>
-              </button>
-            );
-          })}
+                >
+                  <i className={tab.icon} style={{ fontSize: '0.78rem' }} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-      )}
-
+      }
+    >
       {/* Initial Configuration Helper */}
       {!hasConfig && (
         isParent ? (
@@ -355,7 +360,7 @@ export const CalendarView: React.FC = () => {
               />
               <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 4 }}>
                 <Button variant="primary" size="md" type="submit" isLoading={savingSettings}>
-                  Save & Sync Calendar
+                  Save &amp; Sync Calendar
                 </Button>
               </div>
             </form>
@@ -394,6 +399,10 @@ export const CalendarView: React.FC = () => {
           currentYear={currentYear}
           currentMonth={currentMonth}
           calendarCells={calendarCells}
+          selectedDateIso={selectedDateIso}
+          localToday={localToday}
+          onSelectDate={setSelectedDateIso}
+          onOpenDayModal={setDayModalCell}
           onPrevMonth={prevMonth}
           onNextMonth={nextMonth}
           onToday={goToday}
@@ -426,14 +435,7 @@ export const CalendarView: React.FC = () => {
             <iframe
               src={gcal.embed_url}
               title="Google Calendar"
-              style={{
-                width: '100%',
-                height: '780px',
-                border: 'none',
-                borderRadius: 16,
-                filter: 'invert(0.92) hue-rotate(180deg) contrast(0.95)',
-                background: '#0f172a',
-              }}
+              className="calendar-embed-frame"
             />
           </div>
         ) : (
@@ -476,27 +478,14 @@ export const CalendarView: React.FC = () => {
               </p>
             </div>
             {isParent ? (
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                size="md"
+                icon="fas fa-gear"
                 onClick={() => setActiveView('settings')}
-                style={{
-                  marginTop: 6,
-                  padding: '10px 22px',
-                  borderRadius: 10,
-                  border: 'none',
-                  background: '#0284c7',
-                  color: '#ffffff',
-                  fontWeight: 700,
-                  fontSize: '0.92rem',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  boxShadow: '0 4px 14px rgba(2, 132, 199, 0.35)',
-                }}
               >
-                <i className="fas fa-gear" /> Configure in Settings
-              </button>
+                Configure in Settings
+              </Button>
             ) : (
               <p style={{ color: '#64748b', fontSize: '0.86rem', marginTop: 4 }}>
                 Switch to a Parent profile to configure the Google Calendar Embed URL in Settings.
@@ -506,11 +495,18 @@ export const CalendarView: React.FC = () => {
         )
       )}
 
-      {/* Event Details Popover / Modal */}
+      {/* Day Events Modal (Desktop Month Click / +N more) */}
+      <CalendarDayModal
+        cell={dayModalCell}
+        onClose={() => setDayModalCell(null)}
+        onSelectEvent={setSelectedEvent}
+      />
+
+      {/* Event Details Modal */}
       <CalendarEventModal
         event={selectedEvent}
         onClose={() => setSelectedEvent(null)}
       />
-    </div>
+    </PageContainer>
   );
 };

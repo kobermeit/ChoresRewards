@@ -76,7 +76,7 @@ export function buildCalendarCells(
     const dateIso = `${nextYear}-${mStr}-${dStr}`;
     calendarCells.push({
       dateIso,
-      dayNum,
+      dayNum: d,
       isCurrentMonth: false,
       isToday: dateIso === localToday,
       events: events.filter((e) => eventMatchesDate(e, dateIso)),

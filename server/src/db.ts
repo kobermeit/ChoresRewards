@@ -3,6 +3,7 @@ import path from 'path';
 import bcrypt from 'bcryptjs';
 import { count, eq, sql } from 'drizzle-orm';
 import { getDb } from './db/client';
+import { withActiveWhere } from './db/baseQuery';
 import { runMigrations } from './db/migrate';
 import {
   activityLog,
@@ -475,7 +476,7 @@ async function syncPersonRoles(): Promise<void> {
     const [family] = await db
       .select({ id: person.id })
       .from(person)
-      .where(sql`role = 'family' OR name = 'Family'`)
+      .where(withActiveWhere(person, sql`(role = 'family' OR name = 'Family')`))
       .limit(1);
     if (!family) {
       await db.insert(person).values({
@@ -499,13 +500,13 @@ async function cleanStaleUploadReferences(): Promise<void> {
   const db = getDb();
   try {
     let missing = 0;
-    const people = await db.select({ id: person.id, avatar: person.avatar }).from(person);
+    const people = await db.select({ id: person.id, avatar: person.avatar }).from(person).where(withActiveWhere(person));
     for (const p of people) {
       if (p.avatar && p.avatar !== 'default_avatar.png' && !fs.existsSync(path.join(UPLOADS_DIR, p.avatar))) {
         missing++;
       }
     }
-    const rewards = await db.select({ id: reward.id, imageUrl: reward.imageUrl }).from(reward);
+    const rewards = await db.select({ id: reward.id, imageUrl: reward.imageUrl }).from(reward).where(withActiveWhere(reward));
     for (const r of rewards) {
       if (r.imageUrl && r.imageUrl.includes('/static/uploads/')) {
         const rel = r.imageUrl.split('/static/uploads/').pop()!;
@@ -514,7 +515,7 @@ async function cleanStaleUploadReferences(): Promise<void> {
         }
       }
     }
-    const chores = await db.select({ id: chore.id, imageUrl: chore.imageUrl }).from(chore);
+    const chores = await db.select({ id: chore.id, imageUrl: chore.imageUrl }).from(chore).where(withActiveWhere(chore));
     for (const c of chores) {
       if (c.imageUrl && c.imageUrl.includes('/static/uploads/')) {
         const rel = c.imageUrl.split('/static/uploads/').pop()!;

@@ -50,12 +50,15 @@ const TABLES = [
 /** Columns that hold booleans. Exports already contain real booleans; the map keeps
  *  hand-written or converted archives (`0` / `1` / `"true"`) importable. */
 const BOOLEAN_COLUMNS: Record<string, string[]> = {
-  person: ['is_admin'],
+  person: ['is_admin', 'deleted'],
   chore: ['completed', 'is_daily', 'deleted', 'is_extra'],
   chore_log: ['was_overdue'],
-  reward: ['completed', 'is_recurring'],
+  reward: ['completed', 'is_recurring', 'deleted'],
   notifications: ['admin_only'],
-  organise_item: ['paid'],
+  organise_item: ['paid', 'deleted'],
+  vehicle_service: ['deleted'],
+  shopping_catalog: ['is_staple', 'deleted'],
+  recipes: ['deleted'],
 };
 
 const ALLOWED_FILES = new Set(['manifest.json', 'database.json', 'secret_key']);
@@ -244,7 +247,7 @@ function coerceRow(table: string, row: Record<string, unknown>): Record<string, 
   const out: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(row)) {
     if (value === undefined || value === null) {
-      out[key] = null;
+      out[key] = key === 'deleted' ? false : null;
       continue;
     }
     // Postgres needs real booleans, never 0/1 or '1'.

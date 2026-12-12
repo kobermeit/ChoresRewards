@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { eq } from 'drizzle-orm';
 import { AppSetting } from '../db';
 import { getDb } from '../db/client';
+import { findMany, findOne, withActiveWhere } from '../db/baseQuery';
 import { person as personTable } from '../db/schema';
 
 declare module 'express-session' {
@@ -81,7 +82,7 @@ async function authRowFor(personId: number) {
   const [row] = await getDb()
     .select({ role: personTable.role, isAdmin: personTable.isAdmin, name: personTable.name, pin: personTable.pin })
     .from(personTable)
-    .where(eq(personTable.id, personId))
+    .where(withActiveWhere(personTable, eq(personTable.id, personId)))
     .limit(1);
   return row;
 }
@@ -161,7 +162,7 @@ authRouter.post('/api/person_login', async (req: Request, res: Response) => {
     return;
   }
 
-  const [person] = await getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1);
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -220,7 +221,7 @@ authRouter.post('/api/adult_login', async (req: Request, res: Response) => {
     return;
   }
 
-  const admins = await getDb().select().from(personTable).where(eq(personTable.isAdmin, true));
+  const admins = await findMany(personTable, { where: eq(personTable.isAdmin, true) });
   for (const admin of admins) {
     if (admin.pin && checkPinHash(String(pin), admin.pin)) {
       rlSuccess(rlKey);
@@ -275,7 +276,7 @@ authRouter.post('/api/login', async (req: Request, res: Response) => {
 
   const masterPinHash = AppSetting.get('master_pin');
   // Also allow any admin PIN to unlock /api/login
-  const admins = await getDb().select().from(personTable).where(eq(personTable.isAdmin, true));
+  const admins = await findMany(personTable, { where: eq(personTable.isAdmin, true) });
   for (const admin of admins) {
     if (admin.pin && checkPinHash(String(pin), admin.pin)) {
       rlSuccess(rlKey);
@@ -336,11 +337,7 @@ authRouter.post('/api/switch_user', async (req: Request, res: Response) => {
     req.session.adult_mode = false;
     delete req.session.adult_name;
 
-    const [kioskRow] = await getDb()
-      .select()
-      .from(personTable)
-      .where(eq(personTable.role, 'family'))
-      .limit(1);
+    const kioskRow = await findOne(personTable, { where: eq(personTable.role, 'family') });
     const kioskUser = {
       id: kioskRow?.id || -1,
       name: kioskRow?.name || 'Family Kiosk',
@@ -358,7 +355,7 @@ authRouter.post('/api/switch_user', async (req: Request, res: Response) => {
     return;
   }
 
-  const [person] = await getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1);
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;

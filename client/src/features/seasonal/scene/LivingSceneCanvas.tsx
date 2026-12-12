@@ -123,11 +123,19 @@ export const LivingSceneCanvas: React.FC<LivingSceneCanvasProps> = React.memo(
       const ctx = canvas.getContext('2d', { alpha: true });
       if (!ctx) return;
 
-      // Fit stage scale to cover the viewport
+      // Fit stage scale to cover the viewport without jumping when virtual keyboard opens
+      let maxSeenHeight = window.innerHeight;
+      let lastWidth = window.innerWidth;
       const fitStage = () => {
         const root = canvas.closest('.cr-scene') as HTMLElement | null;
         if (root) {
-          const scale = Math.max(window.innerWidth / VB.w, window.innerHeight / VB.h);
+          if (window.innerWidth !== lastWidth) {
+            lastWidth = window.innerWidth;
+            maxSeenHeight = window.innerHeight;
+          } else {
+            maxSeenHeight = Math.max(maxSeenHeight, window.innerHeight);
+          }
+          const scale = Math.max(window.innerWidth / VB.w, maxSeenHeight / VB.h);
           root.style.setProperty('--scene-scale', scale.toFixed(4));
         }
       };

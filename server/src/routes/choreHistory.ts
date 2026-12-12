@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { desc, eq } from 'drizzle-orm';
 import { getDb } from '../db/client';
+import { findOne } from '../db/baseQuery';
 import { chore as choreTable, choreLog } from '../db/schema';
 import { addDays, getFamilyToday } from '../utils/time';
 
@@ -28,11 +29,11 @@ async function handleChoreHistory(req: Request, res: Response): Promise<void> {
   try {
     const db = getDb();
 
-    const [found] = await db
-      .select({ id: choreTable.id, title: choreTable.title })
-      .from(choreTable)
-      .where(eq(choreTable.id, choreId))
-      .limit(1);
+    // Allow viewing history even for soft-deleted chores via explicit override
+    const found = await findOne<{ id: number; title: string }>(choreTable, {
+      where: eq(choreTable.id, choreId),
+      includeDeleted: true,
+    });
 
     if (!found) {
       res.status(404).json({ success: false, error: 'Chore not found' });

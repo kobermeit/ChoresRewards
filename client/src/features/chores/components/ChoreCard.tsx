@@ -56,6 +56,8 @@ export const ChoreCard: React.FC<ChoreCardProps> = memo(({
       variant="secondary"
       icon="fas fa-rotate-left"
       fullWidth
+      collapseOnMobile={false}
+      style={{ minHeight: 36 }}
       className="btn-undo-chore"
       onClick={() => onUndo(chore.id)}
     >
@@ -67,7 +69,8 @@ export const ChoreCard: React.FC<ChoreCardProps> = memo(({
         size="sm"
         variant="secondary"
         icon="fas fa-forward"
-        style={{ flex: '0 0 auto', padding: '0 12px' }}
+        collapseOnMobile={false}
+        style={{ flex: '0 0 auto', padding: '0 12px', minHeight: 36 }}
         title="Skip countdown and go straight to timer back"
         aria-label="Skip countdown and complete chore directly"
         onClick={() => onToggleFlip(chore.id, true)}
@@ -79,6 +82,8 @@ export const ChoreCard: React.FC<ChoreCardProps> = memo(({
         variant="success"
         icon="fas fa-play"
         fullWidth
+        collapseOnMobile={false}
+        style={{ minHeight: 36 }}
         className="btn-start-timer"
         onClick={() => {
           onStartTimer(chore);
@@ -94,6 +99,8 @@ export const ChoreCard: React.FC<ChoreCardProps> = memo(({
       variant="success"
       icon="fas fa-check"
       fullWidth
+      collapseOnMobile={false}
+      style={{ minHeight: 36 }}
       className="btn-complete-chore"
       onClick={() => onComplete(chore, person)}
     >

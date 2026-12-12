@@ -6,6 +6,7 @@ import crypto from 'crypto';
 import { and, eq, ne, or, sql } from 'drizzle-orm';
 import { BADGE_DEFINITIONS, logActivity, roundPoints } from '../db';
 import { getDb, many, one } from '../db/client';
+import { countActive, findOne, softDelete, withActiveWhere } from '../db/baseQuery';
 import {
   chore as choreTable,
   person as personTable,
@@ -39,7 +40,7 @@ peopleRouter.get('/api/person_points', async (req: Request, res: Response) => {
     res.status(400).json({ success: false, error: 'Name is required' });
     return;
   }
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.name, name)).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.name, name) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -70,7 +71,7 @@ peopleRouter.post('/add_person', async (req: Request, res: Response) => {
 
     const addedPeople: any[] = [];
     for (const name of names) {
-      const existing = await one(getDb().select({ id: personTable.id }).from(personTable).where(eq(personTable.name, name)).limit(1));
+      const existing = await findOne(personTable, { where: eq(personTable.name, name) });
       if (existing) continue;
       const [newPerson] = await getDb()
         .insert(personTable)
@@ -99,22 +100,21 @@ peopleRouter.post('/delete_person', async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: 'person_id is required' });
       return;
     }
-    const person = await one(getDb().select().from(personTable).where(eq(personTable.id, personId)).limit(1));
+    const person = await findOne(personTable, { where: eq(personTable.id, personId) });
     if (!person) {
       res.status(404).json({ success: false, error: 'Person not found' });
       return;
     }
 
-    const db = getDb();
-    await db.delete(personStreak).where(eq(personStreak.personId, personId));
-    await db.delete(personBadge).where(eq(personBadge.personId, personId));
-    await db
-      .delete(choreTable)
-      .where(or(eq(choreTable.assignedToId, personId), eq(choreTable.assignedTo, person.name)));
-    await db
-      .delete(rewardTable)
-      .where(or(eq(rewardTable.assignedToId, personId), eq(rewardTable.assignedTo, person.name)));
-    await db.delete(personTable).where(eq(personTable.id, personId));
+    await softDelete(
+      choreTable,
+      or(eq(choreTable.assignedToId, personId), eq(choreTable.assignedTo, person.name))
+    );
+    await softDelete(
+      rewardTable,
+      or(eq(rewardTable.assignedToId, personId), eq(rewardTable.assignedTo, person.name))
+    );
+    await softDelete(personTable, eq(personTable.id, personId));
 
     logActivity('family_member_deleted', `Family member '${person.name}' was deleted`, person.name);
     res.json({ success: true });
@@ -139,7 +139,7 @@ peopleRouter.post('/api/save_person', async (req: Request, res: Response) => {
     const cleanIcalUrl = calendar_ical_url !== undefined ? (String(calendar_ical_url).trim() || null) : undefined;
 
     if (id) {
-      const existing = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(id))).limit(1));
+      const existing = await findOne(personTable, { where: eq(personTable.id, Number(id)) });
       if (!existing) {
         res.status(404).json({ success: false, error: 'Person not found' });
         return;
@@ -172,7 +172,7 @@ peopleRouter.post('/api/save_person', async (req: Request, res: Response) => {
 
       logActivity('family_member_updated', `Family member '${trimmedName}' details updated`, trimmedName);
       invalidateGcalCache();
-      const updated = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(id))).limit(1));
+      const updated = await findOne(personTable, { where: eq(personTable.id, Number(id)) });
       if (updated) updated.age = calculateAge(updated.dob, updated.age);
       res.json({ success: true, person: updated });
     } else {
@@ -190,7 +190,7 @@ peopleRouter.post('/api/save_person', async (req: Request, res: Response) => {
           bonusPoints: 0,
           avatar: 'default_avatar.png',
           color: cleanColor,
-          order: sql<number>`(SELECT COALESCE(MAX("order"), 0) + 1 FROM person)`,
+          order: sql<number>`(SELECT COALESCE(MAX("order"), 0) + 1 FROM person WHERE deleted = false)`,
           isAdmin,
           pin: pinHash,
           age: finalAge,
@@ -203,7 +203,7 @@ peopleRouter.post('/api/save_person', async (req: Request, res: Response) => {
       await getDb().insert(personStreak).values({ personId: newId, currentStreak: 0, longestStreak: 0 });
       logActivity('family_member_added', `Family member '${trimmedName}' was added`, trimmedName);
       invalidateGcalCache();
-      const inserted = await one(getDb().select().from(personTable).where(eq(personTable.id, newId)).limit(1));
+      const inserted = await findOne(personTable, { where: eq(personTable.id, newId) });
       if (inserted) inserted.age = calculateAge(inserted.dob, inserted.age);
       res.json({ success: true, person: inserted });
     }
@@ -218,7 +218,7 @@ peopleRouter.post(
   async (req: Request, res: Response) => {
     try {
       const personId = Number(req.params.personId);
-      const person = await one(getDb().select().from(personTable).where(eq(personTable.id, personId)).limit(1));
+      const person = await findOne(personTable, { where: eq(personTable.id, personId) });
       if (!person) {
         res.status(404).json({ success: false, error: 'Person not found' });
         return;
@@ -254,7 +254,7 @@ peopleRouter.post(
 
 peopleRouter.post('/save_column_color', async (req: Request, res: Response) => {
   const { person_id, color } = req.body || {};
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -265,7 +265,7 @@ peopleRouter.post('/save_column_color', async (req: Request, res: Response) => {
 });
 
 peopleRouter.get('/get_column_color/:personId', async (req: Request, res: Response) => {
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(req.params.personId))).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(req.params.personId)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -275,7 +275,7 @@ peopleRouter.get('/get_column_color/:personId', async (req: Request, res: Respon
 
 peopleRouter.post('/update_order', async (req: Request, res: Response) => {
   const { person_id, order } = req.body || {};
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -309,18 +309,14 @@ async function handleUpdateName(req: Request, res: Response) {
     res.status(400).json({ success: false, error: 'New name cannot be empty' });
     return;
   }
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
   }
-  const taken = await one(
-    getDb()
-      .select({ id: personTable.id })
-      .from(personTable)
-      .where(and(ne(personTable.id, person.id), eq(personTable.name, trimmed)))
-      .limit(1)
-  );
+  const taken = await findOne(personTable, {
+    where: and(ne(personTable.id, person.id), eq(personTable.name, trimmed)),
+  });
   if (taken) {
     res.status(400).json({ success: false, error: 'That name is already used by someone else' });
     return;
@@ -330,9 +326,15 @@ async function handleUpdateName(req: Request, res: Response) {
   const db = getDb();
   await db.update(personTable).set({ name: trimmed }).where(eq(personTable.id, person.id));
   if (oldName !== trimmed) {
-    const choreMatch = or(eq(choreTable.assignedToId, person.id), eq(choreTable.assignedTo, oldName));
+    const choreMatch = withActiveWhere(
+      choreTable,
+      or(eq(choreTable.assignedToId, person.id), eq(choreTable.assignedTo, oldName))
+    );
     await db.update(choreTable).set({ assignedTo: trimmed }).where(choreMatch);
-    const rewardMatch = or(eq(rewardTable.assignedToId, person.id), eq(rewardTable.assignedTo, oldName));
+    const rewardMatch = withActiveWhere(
+      rewardTable,
+      or(eq(rewardTable.assignedToId, person.id), eq(rewardTable.assignedTo, oldName))
+    );
     await db.update(rewardTable).set({ assignedTo: trimmed }).where(rewardMatch);
   }
 
@@ -345,7 +347,7 @@ peopleRouter.post('/edit_person_name', handleUpdateName);
 
 peopleRouter.post('/reset_points', requireAdult, async (req: Request, res: Response) => {
   const { person_id, new_points } = req.body || {};
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, Number(person_id))).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -372,7 +374,7 @@ peopleRouter.post('/reset_points', requireAdult, async (req: Request, res: Respo
 
 peopleRouter.get('/api/person/:personId/badges', async (req: Request, res: Response) => {
   const personId = Number(req.params.personId);
-  const person = await one(getDb().select().from(personTable).where(eq(personTable.id, personId)).limit(1));
+  const person = await findOne(personTable, { where: eq(personTable.id, personId) });
   if (!person) {
     res.status(404).json({ success: false, error: 'Person not found' });
     return;
@@ -396,12 +398,9 @@ peopleRouter.get('/api/person/:personId/badges', async (req: Request, res: Respo
     earned_date: earnedMap.get(key) || null,
   }));
 
-  const countRow = await one<{ cnt: number }>(
-    getDb()
-      .select({ cnt: sql<number>`COUNT(*)::int` })
-      .from(choreTable)
-      .where(and(eq(choreTable.assignedToId, personId), eq(choreTable.completed, true)))
-  );
+  const totalCompleted = await countActive(choreTable, {
+    where: and(eq(choreTable.assignedToId, personId), eq(choreTable.completed, true)),
+  });
 
   const streakRow = await one(
     getDb().select().from(personStreak).where(eq(personStreak.personId, personId)).limit(1)
@@ -423,6 +422,6 @@ peopleRouter.get('/api/person/:personId/badges', async (req: Request, res: Respo
       last_completed_date: streakRow?.last_completed_date || null,
     },
     badges,
-    total_completed: countRow?.cnt || 0,
+    total_completed: totalCompleted,
   });
 });

@@ -38,7 +38,7 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#f8fafc' }}>
+          <h2 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 800, color: '#f8fafc' }}>
             Upcoming Schedule
           </h2>
           <span style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: 600 }}>
@@ -52,7 +52,7 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
           <div style={{ fontSize: '2.5rem', marginBottom: 10 }}>🌴</div>
           <h3 style={{ margin: 0, fontSize: '1.1rem', color: '#f8fafc' }}>No upcoming events scheduled</h3>
           <p style={{ margin: '6px 0 0', color: '#94a3b8', fontSize: '0.86rem' }}>
-            Enjoy your free time, or tap "Sync Now" to refresh from Google Calendar.
+            Enjoy your free time, or tap &quot;Sync Now&quot; to refresh from Google Calendar.
           </p>
         </div>
       ) : (
@@ -66,23 +66,14 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
             return (
               <div
                 key={dateIso}
+                className="calendar-schedule-day-row"
                 style={{
-                  display: 'grid',
-                  gridTemplateColumns: '130px 1fr',
                   borderBottom: groupIdx < Object.keys(scheduleGroups).length - 1 ? '1px solid rgba(255, 255, 255, 0.06)' : 'none',
                   background: isToday ? 'rgba(2, 132, 199, 0.06)' : 'transparent',
                 }}
               >
-                {/* Left Date Column */}
-                <div
-                  style={{
-                    padding: '14px 16px',
-                    borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 4,
-                  }}
-                >
+                {/* Date Header / Left Column */}
+                <div className="calendar-schedule-date-col">
                   <span style={{ fontWeight: 800, fontSize: '0.9rem', color: isToday ? '#38bdf8' : '#e2e8f0' }}>
                     {dayName}, {monthDay}
                   </span>
@@ -92,10 +83,10 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
                         alignSelf: 'flex-start',
                         background: '#0284c7',
                         color: '#ffffff',
-                        padding: '1px 6px',
-                        borderRadius: 4,
+                        padding: '1px 7px',
+                        borderRadius: 5,
                         fontSize: '0.68rem',
-                        fontWeight: 700,
+                        fontWeight: 800,
                       }}
                     >
                       TODAY
@@ -103,31 +94,21 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
                   )}
                 </div>
 
-                {/* Right Events Column */}
-                <div style={{ display: 'flex', flexDirection: 'column' }}>
+                {/* Events List */}
+                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                   {dayEvents.map((ev, evIdx) => (
                     <div
                       key={ev.id}
+                      className="calendar-schedule-event-row"
                       onClick={() => onSelectEvent(ev)}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 12,
-                        padding: '12px 16px',
                         borderBottom: evIdx < dayEvents.length - 1 ? '1px solid rgba(255, 255, 255, 0.04)' : 'none',
-                        cursor: 'pointer',
-                        transition: 'background 0.12s',
                       }}
-                      onMouseEnter={(e) => (e.currentTarget.style.background = 'rgba(255, 255, 255, 0.04)')}
-                      onMouseLeave={(e) => (e.currentTarget.style.background = 'transparent')}
                     >
                       {/* Time */}
                       <div
+                        className="calendar-schedule-time"
                         style={{
-                          width: 140,
-                          flexShrink: 0,
-                          fontSize: '0.82rem',
-                          fontWeight: 600,
                           color: ev.all_day ? '#4ade80' : '#cbd5e1',
                         }}
                       >
@@ -147,7 +128,7 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
                       />
 
                       {/* Title & Location */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 }}>
+                      <div className="calendar-schedule-event-main">
                         <span style={{ fontSize: '1rem', flexShrink: 0 }}>{ev.emoji || '📅'}</span>
                         <span
                           style={{
@@ -169,7 +150,6 @@ export const CalendarScheduleView: React.FC<CalendarScheduleViewProps> = memo(({
                               overflow: 'hidden',
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
-                              marginLeft: 6,
                             }}
                           >
                             📍 {ev.location}

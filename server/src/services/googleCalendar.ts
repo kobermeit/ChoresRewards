@@ -91,7 +91,7 @@ export async function getGoogleCalendarData(forceRefresh = false): Promise<{
   const explicitEnabled = (AppSetting.get('google_calendar_enabled', '') || '').toLowerCase();
   const isExplicitlyDisabled = explicitEnabled === 'false' || explicitEnabled === '0' || explicitEnabled === 'off';
 
-  const peopleRows = await sqlAll("SELECT id, name, avatar, color, calendar_ical_url FROM person WHERE role != 'family'") as Array<{
+  const peopleRows = await sqlAll("SELECT id, name, avatar, color, calendar_ical_url FROM person WHERE role != 'family' AND deleted = false") as Array<{
       id: number;
       name: string;
       avatar: string;

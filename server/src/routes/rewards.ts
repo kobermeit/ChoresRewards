@@ -2,9 +2,12 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import crypto from 'crypto';
+import { and, eq, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
 import { AppSetting, logActivity, roundPoints } from '../db';
 import { downloadAndStoreImage } from '../services/imageDownloader';
-import { sqlAll, sqlOne, sqlRun } from '../db/sql';
+import { sqlRun } from '../db/sql';
+import { findMany, findOne, softDelete } from '../db/baseQuery';
+import { person as personTable, reward as rewardTable } from '../db/schema';
 import { UPLOADS_DIR } from '../config';
 import { requireAdult } from './auth';
 import { getAppTimezone, getLocalNowNaive, getFamilyToday, formatDateInTz, getConfiguredTimezone, nowNaive } from '../utils/time';
@@ -66,7 +69,7 @@ rewardsRouter.post(
       }
 
       const isEveryone = !assignedTo || assignedTo.toLowerCase() === 'everyone' || assignedTo.toLowerCase() === 'all';
-      const person = isEveryone ? null : (await sqlOne('SELECT * FROM person WHERE name = ?', [assignedTo]) as any);
+      const person = isEveryone ? null : await findOne(personTable, { where: eq(personTable.name, assignedTo) });
       const finalAssignee = isEveryone ? 'Everyone' : (person ? person.name : assignedTo);
       const isRecurring = data.is_recurring === undefined || data.is_recurring === 'true' || data.is_recurring === true || data.is_recurring === 1 || data.is_recurring === '1';
 
@@ -118,7 +121,7 @@ rewardsRouter.post(
         res.status(400).json({ success: false, error: 'Missing reward_id' });
         return;
       }
-      const reward = await sqlOne('SELECT * FROM reward WHERE id = ?', [rewardId]) as any;
+      const reward = await findOne(rewardTable, { where: eq(rewardTable.id, rewardId) });
       if (!reward) {
         res.status(404).json({ success: false, error: 'Reward not found' });
         return;
@@ -133,7 +136,7 @@ rewardsRouter.post(
         data.points_required !== undefined ? roundPoints(data.points_required) : reward.points_required;
       const rawAssignedTo = data.assigned_to !== undefined ? String(data.assigned_to).trim() : reward.assigned_to;
       const isEveryone = !rawAssignedTo || rawAssignedTo.toLowerCase() === 'everyone' || rawAssignedTo.toLowerCase() === 'all';
-      const person = isEveryone ? null : (await sqlOne('SELECT * FROM person WHERE name = ?', [rawAssignedTo]) as any);
+      const person = isEveryone ? null : await findOne(personTable, { where: eq(personTable.name, rawAssignedTo) });
       const assignedTo = isEveryone ? 'Everyone' : (person ? person.name : rawAssignedTo);
       const isRecurring = data.is_recurring !== undefined
         ? (data.is_recurring === 'true' || data.is_recurring === true || data.is_recurring === 1 || data.is_recurring === '1')
@@ -182,7 +185,7 @@ export async function syncRewardById(rewardId: number): Promise<{
   message: string;
   error?: string;
 }> {
-  const reward = await sqlOne('SELECT * FROM reward WHERE id = ?', [rewardId]) as any;
+  const reward = await findOne(rewardTable, { where: eq(rewardTable.id, rewardId) });
   if (!reward) {
     throw new Error('Reward not found');
   }
@@ -264,14 +267,17 @@ export async function syncRewardById(rewardId: number): Promise<{
 
 export async function runDailyRewardPriceSync(): Promise<{ total: number; updated: number; failed: number }> {
   console.log('[RewardSyncCron] Running daily reward price sync...');
-  const rewardsToSync = await sqlAll(`
-    SELECT id, title, source_url, sync_error_count
-    FROM reward
-    WHERE source_url IS NOT NULL
-      AND source_url != ''
-      AND (completed = false OR is_recurring = true)
-      AND (sync_error_count IS NULL OR sync_error_count < 3)
-  `) as Array<{ id: number; title: string; source_url: string; sync_error_count: number }>;
+  const rewardsToSync = await findMany<{ id: number; title: string; source_url: string; sync_error_count: number }>(
+    rewardTable,
+    {
+      where: and(
+        isNotNull(rewardTable.sourceUrl),
+        ne(rewardTable.sourceUrl, ''),
+        or(eq(rewardTable.completed, false), eq(rewardTable.isRecurring, true)),
+        or(isNull(rewardTable.syncErrorCount), lt(rewardTable.syncErrorCount, 3))
+      ),
+    }
+  );
 
   let updated = 0;
   let failed = 0;
@@ -322,7 +328,7 @@ rewardsRouter.post(
         res.status(400).json({ success: false, error: 'Missing reward_id' });
         return;
       }
-      const reward = await sqlOne('SELECT * FROM reward WHERE id = ?', [rewardId]) as any;
+      const reward = await findOne(rewardTable, { where: eq(rewardTable.id, rewardId) });
       if (!reward) {
         res.status(404).json({ success: false, error: 'Reward not found' });
         return;
@@ -353,12 +359,12 @@ rewardsRouter.post(['/delete_reward', '/rewards/delete_reward'], async (req: Req
       res.status(400).json({ success: false, error: 'Reward ID is required' });
       return;
     }
-    const reward = await sqlOne('SELECT * FROM reward WHERE id = ?', [rewardId]) as any;
+    const reward = await findOne(rewardTable, { where: eq(rewardTable.id, rewardId) });
     if (!reward) {
       res.status(404).json({ success: false, error: 'Reward not found' });
       return;
     }
-    await sqlRun('DELETE FROM reward WHERE id = ?', [rewardId]);
+    await softDelete(rewardTable, eq(rewardTable.id, rewardId));
     logActivity('reward_deleted', `Reward '${reward.title}' was deleted`, reward.assigned_to);
     res.json({ success: true, message: 'Reward deleted successfully' });
   } catch (err: any) {
@@ -369,7 +375,7 @@ rewardsRouter.post(['/delete_reward', '/rewards/delete_reward'], async (req: Req
 rewardsRouter.post('/complete_reward', async (req: Request, res: Response) => {
   try {
     const { reward_id, assigned_to_id, person_id, person_name } = req.body || {};
-    const reward = await sqlOne('SELECT * FROM reward WHERE id = ?', [Number(reward_id)]) as any;
+    const reward = await findOne(rewardTable, { where: eq(rewardTable.id, Number(reward_id)) });
     if (!reward) {
       res.status(404).json({ success: false, error: 'Reward not found' });
       return;
@@ -384,20 +390,20 @@ rewardsRouter.post('/complete_reward', async (req: Request, res: Response) => {
     let person: any = null;
     const targetPersonId = person_id || assigned_to_id;
     if (targetPersonId) {
-      person = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(targetPersonId)]);
+      person = await findOne(personTable, { where: eq(personTable.id, Number(targetPersonId)) });
     }
     if (!person && person_name) {
-      person = await sqlOne('SELECT * FROM person WHERE name = ?', [String(person_name).trim()]);
+      person = await findOne(personTable, { where: eq(personTable.name, String(person_name).trim()) });
     }
     if (!person && reward.assigned_to_id) {
-      person = await sqlOne('SELECT * FROM person WHERE id = ?', [reward.assigned_to_id]);
+      person = await findOne(personTable, { where: eq(personTable.id, reward.assigned_to_id) });
     }
     const isGroupReward = async (name: string) => {
       const l = (name || '').toLowerCase();
       return l === 'everyone' || l === 'all' || l === 'kids' || l === 'parents' || l === 'adults';
     };
     if (!person && reward.assigned_to && !isGroupReward(reward.assigned_to)) {
-      person = await sqlOne('SELECT * FROM person WHERE name = ?', [reward.assigned_to]);
+      person = await findOne(personTable, { where: eq(personTable.name, reward.assigned_to) });
     }
     if (!person) {
       res.status(404).json({ success: false, error: 'Please choose which family member is redeeming this reward' });
@@ -467,7 +473,7 @@ rewardsRouter.get('/api/bonus_settings', (_req: Request, res: Response) => {
 
 rewardsRouter.post('/check_bonus_today', async (req: Request, res: Response) => {
   const personId = Number(req.body?.person_id);
-  const person = personId ? (await sqlOne('SELECT * FROM person WHERE id = ?', [personId]) as any) : null;
+  const person = personId ? await findOne(personTable, { where: eq(personTable.id, personId) }) : null;
   const bonusMode = AppSetting.get('bonus_mode', 'static') || 'static';
   const oncePerDay = (AppSetting.get('bonus_once_per_day', 'true') || 'true').toLowerCase() === 'true';
   let awardedToday = false;
@@ -490,7 +496,7 @@ async function handleAwardBonus(req: Request, res: Response) {
       res.status(400).json({ success: false, message: 'Missing person_id' });
       return;
     }
-    const person = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(person_id)]) as any;
+    const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
     if (!person) {
       res.status(404).json({ success: false, message: 'Person not found' });
       return;
@@ -566,7 +572,7 @@ rewardsRouter.post('/log_quiz_result', async (req: Request, res: Response) => {
     res.status(400).json({ success: false, message: 'Invalid result. Must be correct, incorrect, or skipped' });
     return;
   }
-  const person = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(person_id)]) as any;
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
   if (!person) {
     res.status(404).json({ success: false, message: 'Person not found' });
     return;

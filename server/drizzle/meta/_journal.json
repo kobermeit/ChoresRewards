@@ -29,6 +29,13 @@
       "when": 1794694908058,
       "tag": "0003_cold_madripoor",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797043420329,
+      "tag": "0004_old_clint_barton",
+      "breakpoints": true
     }
   ]
 }

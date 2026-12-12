@@ -107,7 +107,7 @@ export async function backfillRemoteImages(): Promise<void> {
   try {
     // 1. Rewards
     const rewards = (await sqlAll(
-      `SELECT id, image_url FROM reward WHERE image_url LIKE 'http://%' OR image_url LIKE 'https://%'`
+      `SELECT id, image_url FROM reward WHERE deleted = false AND (image_url LIKE 'http://%' OR image_url LIKE 'https://%')`
     )) as Array<{ id: number; image_url: string }>;
 
     for (const r of rewards) {
@@ -123,7 +123,7 @@ export async function backfillRemoteImages(): Promise<void> {
 
     // 2. Recipes
     const recipeRows = (await sqlAll(
-      `SELECT meal_key, image_url FROM recipes WHERE image_url LIKE 'http://%' OR image_url LIKE 'https://%'`
+      `SELECT meal_key, image_url FROM recipes WHERE deleted = false AND (image_url LIKE 'http://%' OR image_url LIKE 'https://%')`
     )) as Array<{ meal_key: string; image_url: string }>;
 
     for (const rec of recipeRows) {

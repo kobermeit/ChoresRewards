@@ -115,19 +115,25 @@ export const ChoreTimerCardBack: React.FC<ChoreTimerCardBackProps> = ({
             size="sm"
             variant="secondary"
             icon={isRunning ? 'fas fa-pause' : 'fas fa-play'}
-            title={isRunning ? 'Pause timer' : 'Start/Resume timer'}
-            aria-label={isRunning ? 'Pause timer' : 'Start/Resume timer'}
+            collapseOnMobile={false}
+            style={{ flex: '0 0 auto', padding: '0 12px', minHeight: 36 }}
+            title={isRunning ? 'Pause timer' : timer ? 'Resume timer' : 'Start timer'}
+            aria-label={isRunning ? 'Pause timer' : timer ? 'Resume timer' : 'Start timer'}
             onClick={() => {
               if (!timer) startChoreTimer(chore);
               else if (isRunning) pauseChoreTimer(chore.id);
               else resumeChoreTimer(chore.id);
             }}
-          />
+          >
+            {isRunning ? 'Pause' : timer ? 'Resume' : 'Start'}
+          </Button>
           <Button
             size="sm"
             variant="success"
             icon="fas fa-check"
             fullWidth
+            collapseOnMobile={false}
+            style={{ minHeight: 36 }}
             className="btn-complete-chore"
             onClick={handleDoneClick}
           >

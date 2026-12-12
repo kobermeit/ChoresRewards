@@ -148,7 +148,7 @@ export const PinModals: React.FC<{
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        zIndex: 99990,
+        zIndex: 100020,
       }}
     >
       <div

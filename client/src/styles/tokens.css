@@ -512,6 +512,11 @@
   to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes dropdownFadeUp {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 @keyframes crDrawerFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }
@@ -869,6 +874,7 @@ button.btn-cancel {
 .section-icon-library   { color: #818cf8 !important; }
 .section-icon-notes     { color: #fbbf24 !important; }
 .section-icon-organise  { color: #38bdf8 !important; }
+.section-icon-calendar  { color: #38bdf8 !important; }
 
 /* ==========================================================================
    Sleek Dark Custom Scrollbars (Thin, unobtrusive, modern dark theme)

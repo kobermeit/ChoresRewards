@@ -4,6 +4,7 @@ import crypto from 'crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import { AppSetting, BADGE_DEFINITIONS, logActivity } from '../db';
 import { getDb } from '../db/client';
+import { countActive, findMany, withActiveWhere } from '../db/baseQuery';
 import { chore as choreTable, personBadge, personStreak } from '../db/schema';
 import { DATA_DIR } from '../config';
 import { getFamilyToday, getMondayOfWeek, addDays, isDayOfWeekScheduled, getNextScheduledDate, nowNaive } from '../utils/time';
@@ -180,10 +181,9 @@ export function saveQuizQuestions(questions: any[]): void {
 
 export async function calculateWeeklyProgress(personName: string): Promise<{ completed: number; total: number }> {
   const weekStart = getMondayOfWeek();
-  const rows = await getDb()
-    .select({ completed: choreTable.completed })
-    .from(choreTable)
-    .where(and(eq(choreTable.assignedTo, personName), sql`${choreTable.dateCompleted} >= ${weekStart}`));
+  const rows = await findMany<{ completed: boolean }>(choreTable, {
+    where: and(eq(choreTable.assignedTo, personName), sql`${choreTable.dateCompleted} >= ${weekStart}`),
+  });
   const total = rows.length;
   const completed = rows.filter((r) => Boolean(r.completed)).length;
   return { completed, total };
@@ -196,7 +196,7 @@ export async function resetDailyChores(): Promise<void> {
   const dailyChores = await getDb()
     .select()
     .from(choreTable)
-    .where(and(eq(choreTable.isDaily, true), eq(choreTable.deleted, false)));
+    .where(withActiveWhere(choreTable, eq(choreTable.isDaily, true)));
 
   let resetCount = 0;
   const overdueChores: Array<{ title: string; assignedTo: string; assignedToId: number | null; dueDate: string | null }> = [];
@@ -280,11 +280,10 @@ export async function checkAndAwardBadges(
   const newlyEarned: string[] = [];
 
   // Total chore count badges
-  const countRow = await db
-    .select({ cnt: sql<number>`COUNT(*)::int` })
-    .from(choreTable)
-    .where(and(eq(choreTable.assignedToId, personId), eq(choreTable.completed, true)));
-  const totalCompleted = Number(countRow[0]?.cnt || 0);
+  const totalCompleted = await countActive(choreTable, {
+    where: and(eq(choreTable.assignedToId, personId), eq(choreTable.completed, true)),
+    includeDeleted: true,
+  });
 
   const thresholds: Array<[string, number]> = [
     ['first_chore', 1],
@@ -317,11 +316,13 @@ export async function checkAndAwardBadges(
     .select()
     .from(choreTable)
     .where(
-      and(
-        eq(choreTable.assignedToId, personId),
-        eq(choreTable.completed, false),
-        eq(choreTable.deleted, false),
-        sql`(is_daily = false OR due_date <= ${todayStr})`
+      withActiveWhere(
+        choreTable,
+        and(
+          eq(choreTable.assignedToId, personId),
+          eq(choreTable.completed, false),
+          sql`(is_daily = false OR due_date <= ${todayStr})`
+        )
       )
     );
 

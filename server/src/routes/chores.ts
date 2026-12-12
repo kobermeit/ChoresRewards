@@ -3,9 +3,12 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { and, asc, eq, gte, isNotNull, isNull, lte, or } from 'drizzle-orm';
 import { AppSetting, logActivity, roundPoints, nowNaive } from '../db';
 import { downloadAndStoreImage } from '../services/imageDownloader';
 import { sqlAll, sqlOne, sqlRun } from '../db/sql';
+import { findMany, findOne, softDelete } from '../db/baseQuery';
+import { chore as choreTable, person as personTable } from '../db/schema';
 import { UPLOADS_DIR } from '../config';
 import { requireAuth, requireAdult } from './auth';
 import { getAppTimezone, getFamilyToday, getLocalNowNaive, addDays, isChoreOverdue, isDayOfWeekScheduled } from '../utils/time';
@@ -54,11 +57,11 @@ function formFlagIsTrue(val: unknown): boolean {
 
 async function personForAssignment(assignedToId?: number | null, assignedTo?: string | null): Promise<any | null> {
   if (assignedToId) {
-    const p = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(assignedToId)]);
+    const p = await findOne(personTable, { where: eq(personTable.id, Number(assignedToId)) });
     if (p) return p;
   }
   if (assignedTo) {
-    const p = await sqlOne('SELECT * FROM person WHERE name = ?', [String(assignedTo).trim()]);
+    const p = await findOne(personTable, { where: eq(personTable.name, String(assignedTo).trim()) });
     if (p) return p;
   }
   return null;
@@ -74,13 +77,12 @@ choresRouter.get(['/get_chores', '/chores/get_chores'], async (req: Request, res
   const isPastDate = Boolean(targetDate && targetDate < familyToday);
   const effectiveDate = targetDate || familyToday;
 
-  let rows: Array<any>;
-  if (isPastDate) {
-    // Only return chores that existed on or before targetDate
-    rows = await sqlAll('SELECT * FROM chore WHERE deleted = false AND (created_at IS NULL OR created_at <= ?) ORDER BY due_date, id', [`${effectiveDate} 23:59:59`]) as Array<any>;
-  } else {
-    rows = await sqlAll('SELECT * FROM chore WHERE deleted = false ORDER BY due_date, id') as Array<any>;
-  }
+  const rows = await findMany(choreTable, {
+    where: isPastDate
+      ? or(isNull(choreTable.createdAt), lte(choreTable.createdAt, `${effectiveDate} 23:59:59`))
+      : undefined,
+    orderBy: [asc(choreTable.dueDate), asc(choreTable.id)],
+  });
 
   // Get chore_log entries for the target date to know completion state for that date
   const logs = await sqlAll('SELECT * FROM chore_log WHERE for_date = ?', [effectiveDate]) as Array<any>;
@@ -195,7 +197,7 @@ choresRouter.post(
         return;
       }
 
-      const person = await sqlOne('SELECT * FROM person WHERE name = ?', [assignedTo]) as any;
+      const person = await findOne(personTable, { where: eq(personTable.name, assignedTo) });
       if (!person) {
         res.json({ success: false, error: 'Assigned person not found.' });
         return;
@@ -282,13 +284,13 @@ choresRouter.post(
         return;
       }
 
-      const chore = await sqlOne('SELECT * FROM chore WHERE id = ?', [choreId]) as any;
+      const chore = await findOne(choreTable, { where: eq(choreTable.id, choreId) });
       if (!chore) {
         res.status(404).json({ success: false, error: 'Chore not found' });
         return;
       }
 
-      const person = await sqlOne('SELECT * FROM person WHERE name = ?', [assignedTo]) as any;
+      const person = await findOne(personTable, { where: eq(personTable.name, assignedTo) });
       const assignedToId = person ? person.id : null;
 
       const files = req.files as Record<string, Express.Multer.File[]> | undefined;
@@ -377,28 +379,31 @@ choresRouter.post('/delete_chore', requireAdult, async (req: Request, res: Respo
       res.status(400).json({ success: false, error: 'Chore ID is required' });
       return;
     }
-    const chore = await sqlOne('SELECT * FROM chore WHERE id = ?', [choreId]) as any;
+    const chore = await findOne(choreTable, { where: eq(choreTable.id, choreId) });
     if (!chore) {
       res.status(404).json({ success: false, error: 'Chore not found' });
       return;
     }
 
     let message = '';
-    if (chore.is_daily) {
-      if (permanent) {
-        await sqlRun('UPDATE chore SET deleted = true WHERE id = ?', [choreId]);
-        logActivity('daily_chore_deleted', `Daily chore '${chore.title}' was permanently deleted`, chore.assigned_to);
-        message = `Daily chore '${chore.title}' has been permanently deleted`;
-      } else {
-        const tomorrow = addDays(getFamilyToday(), 1);
-        await sqlRun('UPDATE chore SET due_date = ?, completed = false WHERE id = ?', [tomorrow, choreId]);
-        logActivity('daily_chore_skipped', `Daily chore '${chore.title}' skipped for today`, chore.assigned_to);
-        message = `Daily chore '${chore.title}' removed for today and will return tomorrow`;
-      }
+    if (chore.is_daily && !permanent) {
+      const tomorrow = addDays(getFamilyToday(), 1);
+      await sqlRun('UPDATE chore SET due_date = ?, completed = false WHERE id = ?', [tomorrow, choreId]);
+      logActivity('daily_chore_skipped', `Daily chore '${chore.title}' skipped for today`, chore.assigned_to);
+      message = `Daily chore '${chore.title}' removed for today and will return tomorrow`;
     } else {
-      await sqlRun('DELETE FROM chore WHERE id = ?', [choreId]);
-      logActivity('chore_deleted', `Chore '${chore.title}' was deleted`, chore.assigned_to);
-      message = `Chore '${chore.title}' deleted successfully`;
+      await softDelete(choreTable, eq(choreTable.id, choreId));
+      const logType = chore.is_daily ? 'daily_chore_deleted' : 'chore_deleted';
+      logActivity(
+        logType,
+        chore.is_daily
+          ? `Daily chore '${chore.title}' was permanently deleted`
+          : `Chore '${chore.title}' was deleted`,
+        chore.assigned_to
+      );
+      message = chore.is_daily
+        ? `Daily chore '${chore.title}' has been permanently deleted`
+        : `Chore '${chore.title}' deleted successfully`;
     }
 
     res.json({ success: true, message, chore_id: choreId });
@@ -417,7 +422,7 @@ choresRouter.post('/add_daily_chore', formParser.none(), requireAdult, async (re
       res.status(400).json({ success: false, error: 'Title and Assigned To are required' });
       return;
     }
-    const person = await sqlOne('SELECT * FROM person WHERE name = ?', [assignedTo]) as any;
+    const person = await findOne(personTable, { where: eq(personTable.name, assignedTo) });
     const today = getFamilyToday();
     const now = nowNaive();
     const info = await sqlRun('INSERT INTO chore (title, assigned_to_id, assigned_to, points, is_daily, due_date, completed, deleted, created_at, updated_at) VALUES (?, ?, ?, ?, true, ?, false, false, ?, ?)', [title, person ? person.id : null, assignedTo, points, today, now, now]);
@@ -438,7 +443,7 @@ choresRouter.post('/edit_daily_chore', requireAdult, async (req: Request, res: R
   try {
     const data = req.body || {};
     const choreId = Number(data.chore_id || data.id);
-    const chore = await sqlOne('SELECT * FROM chore WHERE id = ? AND is_daily = true', [choreId]) as any;
+    const chore = await findOne(choreTable, { where: and(eq(choreTable.id, choreId), eq(choreTable.isDaily, true)) });
     if (!chore) {
       res.status(404).json({ success: false, error: 'Daily chore not found' });
       return;
@@ -446,7 +451,7 @@ choresRouter.post('/edit_daily_chore', requireAdult, async (req: Request, res: R
     const title = String(data.title || chore.title).trim();
     const assignedTo = String(data.assigned_to || chore.assigned_to).trim();
     const points = Math.max(0, roundPoints(data.points ?? chore.points));
-    const person = await sqlOne('SELECT * FROM person WHERE name = ?', [assignedTo]) as any;
+    const person = await findOne(personTable, { where: eq(personTable.name, assignedTo) });
     const daysRaw = Array.isArray(data.days_of_week) ? data.days_of_week : [];
     const cleanedDays = daysRaw.map((d: any) => String(d).trim().toLowerCase()).filter(Boolean);
 
@@ -465,7 +470,7 @@ choresRouter.post('/delete_daily_chore', requireAdult, async (req: Request, res:
     res.status(400).json({ success: false, error: 'Chore ID is required' });
     return;
   }
-  const chore = await sqlOne('SELECT * FROM chore WHERE id = ?', [choreId]) as any;
+  const chore = await findOne(choreTable, { where: eq(choreTable.id, choreId) });
   if (!chore) {
     res.status(404).json({ success: false, error: 'Chore not found' });
     return;
@@ -474,7 +479,7 @@ choresRouter.post('/delete_daily_chore', requireAdult, async (req: Request, res:
     res.status(400).json({ success: false, error: 'This endpoint is only for daily chores' });
     return;
   }
-  await sqlRun('UPDATE chore SET deleted = true WHERE id = ?', [choreId]);
+  await softDelete(choreTable, eq(choreTable.id, choreId));
   logActivity('daily_chore_deleted', `Daily chore '${chore.title}' was permanently deleted for ${chore.assigned_to}`, chore.assigned_to);
   res.json({
     success: true,
@@ -486,7 +491,7 @@ choresRouter.post('/delete_daily_chore', requireAdult, async (req: Request, res:
 choresRouter.post('/complete_chore', requireAuth, async (req: Request, res: Response) => {
   try {
     const choreId = Number(req.body?.chore_id);
-    const chore = await sqlOne('SELECT * FROM chore WHERE id = ?', [choreId]) as any;
+    const chore = await findOne(choreTable, { where: eq(choreTable.id, choreId) });
     if (!chore) {
       res.status(404).json({ success: false, error: 'Chore not found' });
       return;
@@ -545,7 +550,7 @@ choresRouter.post('/complete_chore', requireAuth, async (req: Request, res: Resp
     let newPoints = 0;
 
     if (person) {
-      overdue = !isPastDate && isChoreOverdue(chore, isoNaive);
+      overdue = !isPastDate && !chore.is_extra && Boolean(chore.due_datetime) && isChoreOverdue(chore, isoNaive);
       if (!overdue) {
         pointsAwarded = roundPoints(chore.points);
         let updatedPts = roundPoints(Number(person.points || 0) + pointsAwarded);
@@ -693,7 +698,7 @@ choresRouter.post('/complete_chore', requireAuth, async (req: Request, res: Resp
 choresRouter.post('/undo_complete_chore', requireAuth, async (req: Request, res: Response) => {
   try {
     const choreId = Number(req.body?.chore_id);
-    const chore = await sqlOne('SELECT * FROM chore WHERE id = ?', [choreId]) as any;
+    const chore = await findOne(choreTable, { where: eq(choreTable.id, choreId) });
     if (!chore) {
       res.status(404).json({ success: false, error: 'Chore not found' });
       return;
@@ -766,15 +771,25 @@ choresRouter.post('/clear_completed_chores', requireAdult, async (req: Request, 
   try {
     const personId = req.body?.person_id ? Number(req.body.person_id) : null;
     if (personId) {
-      const person = await sqlOne('SELECT * FROM person WHERE id = ?', [personId]) as any;
+      const person = await findOne(personTable, { where: eq(personTable.id, personId) });
       if (person) {
-        // Delete non-daily completed chores for this person
-        const info = await sqlRun('DELETE FROM chore WHERE (assigned_to_id = ? OR assigned_to = ?) AND completed = true AND is_daily = false', [person.id, person.name]);
+        // Soft delete non-daily completed chores for this person
+        const info = await softDelete(
+          choreTable,
+          and(
+            or(eq(choreTable.assignedToId, person.id), eq(choreTable.assignedTo, person.name)),
+            eq(choreTable.completed, true),
+            eq(choreTable.isDaily, false)
+          )
+        );
         res.json({ success: true, deleted_count: info.changes });
         return;
       }
     }
-    const info = await sqlRun('DELETE FROM chore WHERE completed = true AND is_daily = false');
+    const info = await softDelete(
+      choreTable,
+      and(eq(choreTable.completed, true), eq(choreTable.isDaily, false))
+    );
     res.json({ success: true, deleted_count: info.changes });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message });
@@ -783,14 +798,20 @@ choresRouter.post('/clear_completed_chores', requireAdult, async (req: Request, 
 
 choresRouter.get('/completed_chores_fragment', async (_req: Request, res: Response) => {
   const today = getFamilyToday();
-  const completedChores = await sqlAll('SELECT * FROM chore WHERE completed = true AND date_completed IS NOT NULL AND date_completed >= ?', [today]) as Array<any>;
+  const completedChores = await findMany(choreTable, {
+    where: and(
+      eq(choreTable.completed, true),
+      isNotNull(choreTable.dateCompleted),
+      gte(choreTable.dateCompleted, today)
+    ),
+  });
   res.json({ success: true, chores: completedChores });
 });
 
 choresRouter.get(['/api/extra_chores', '/extra_chores'], requireAuth, async (req: Request, res: Response) => {
   const personIdRaw = req.query.person_id;
   if (personIdRaw !== undefined && personIdRaw !== '') {
-    const person = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(personIdRaw)]) as any;
+    const person = await findOne(personTable, { where: eq(personTable.id, Number(personIdRaw)) });
     if (!person) {
       res.status(404).json({ success: false, error: 'Person not found' });
       return;
@@ -814,7 +835,7 @@ choresRouter.post(
       res.status(400).json({ success: false, error: 'extra_id and person_id are required' });
       return;
     }
-    const person = await sqlOne('SELECT * FROM person WHERE id = ?', [Number(personId)]) as any;
+    const person = await findOne(personTable, { where: eq(personTable.id, Number(personId)) });
     if (!person) {
       res.status(404).json({ success: false, error: 'Person not found' });
       return;
@@ -831,7 +852,13 @@ choresRouter.post(
       return;
     }
 
-    const openExtras = await sqlAll('SELECT * FROM chore WHERE assigned_to_id = ? AND is_extra = true AND completed = false AND deleted = false', [person.id]) as Array<any>;
+    const openExtras = await findMany(choreTable, {
+      where: and(
+        eq(choreTable.assignedToId, person.id),
+        eq(choreTable.isExtra, true),
+        eq(choreTable.completed, false)
+      ),
+    });
 
     if (openExtras.some((c) => c.extra_id === extra.id)) {
       res.status(409).json({ success: false, error: 'That extra is already on their list' });
@@ -842,10 +869,9 @@ choresRouter.post(
       return;
     }
 
-    const today = getFamilyToday();
     const now = nowNaive();
     const info = await sqlRun(`INSERT INTO chore (title, assigned_to_id, assigned_to, points, completed, is_daily, due_date, deleted, icon, is_extra, extra_id, created_at, updated_at)
-         VALUES (?, ?, ?, ?, false, false, ?, false, ?, true, ?, ?, ?)`, [extra.title, person.id, person.name, extra.points, today, extra.icon || null, extra.id, now, now]);
+         VALUES (?, ?, ?, ?, false, false, NULL, false, ?, true, ?, ?, ?)`, [extra.title, person.id, person.name, extra.points, extra.icon || null, extra.id, now, now]);
 
     logActivity('chore_added', `Extra chore '${extra.title}' claimed by ${person.name}`, person.name);
 

@@ -3,8 +3,11 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { and, asc, desc, eq, isNotNull, or } from 'drizzle-orm';
 import { logActivity } from '../db';
 import { sqlAll, sqlOne, sqlRun } from '../db/sql';
+import { findMany, findOne, softDelete } from '../db/baseQuery';
+import { chore as choreTable, organiseItem as organiseItemTable, vehicleService as vehicleServiceTable } from '../db/schema';
 import { UPLOADS_DIR } from '../config';
 import { requireAdult } from './auth';
 import { getFamilyToday, isChoreOverdue, nowNaive } from '../utils/time';
@@ -98,7 +101,7 @@ async function validateParentId(raw: any, excludeId?: number): Promise<number | 
   const parentId = Number(raw);
   if (Number.isNaN(parentId)) throw new Error('Invalid linked car');
   if (excludeId && parentId === excludeId) throw new Error('A car cannot be linked to itself');
-  const parent = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [parentId]) as any;
+  const parent = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, parentId) });
   if (!parent) throw new Error('Linked car not found');
   if (parent.parent_id) throw new Error('Can only link to a car, not another document');
   if (parent.category !== 'Car') throw new Error('Linked item must be a car');
@@ -112,7 +115,9 @@ organiseRouter.get('/api/notifications', async (_req: Request, res: Response) =>
   const alerts: Array<any> = [];
 
   // 1. Organise items due within 7 days or overdue
-  const orgItems = await sqlAll('SELECT * FROM organise_item WHERE paid = false AND due_date IS NOT NULL') as Array<any>;
+  const orgItems = await findMany(organiseItemTable, {
+    where: and(eq(organiseItemTable.paid, false), isNotNull(organiseItemTable.dueDate)),
+  });
   for (const item of orgItems) {
     const days = diffDays(String(item.due_date), today);
     if (days <= 7) {
@@ -138,7 +143,9 @@ organiseRouter.get('/api/notifications', async (_req: Request, res: Response) =>
   const svcRows = await sqlAll(`SELECT vs.*, oi.title as vehicle_title
        FROM vehicle_service vs
        JOIN organise_item oi ON oi.id = vs.organise_item_id
-       WHERE vs.next_service_date IS NOT NULL`) as Array<any>;
+       WHERE vs.next_service_date IS NOT NULL
+         AND vs.deleted = false
+         AND oi.deleted = false`) as Array<any>;
   for (const svc of svcRows) {
     const days = diffDays(String(svc.next_service_date), today);
     if (days <= 7) {
@@ -156,7 +163,12 @@ organiseRouter.get('/api/notifications', async (_req: Request, res: Response) =>
   }
 
   // 3. Chores with deadlines
-  const openChores = await sqlAll('SELECT * FROM chore WHERE completed = false AND deleted = false AND (due_datetime IS NOT NULL OR (is_daily = false AND due_date IS NOT NULL))') as Array<any>;
+  const openChores = await findMany(choreTable, {
+    where: and(
+      eq(choreTable.completed, false),
+      or(isNotNull(choreTable.dueDatetime), and(eq(choreTable.isDaily, false), isNotNull(choreTable.dueDate)))
+    ),
+  });
   for (const c of openChores) {
     const dueStr = c.due_datetime ? String(c.due_datetime).slice(0, 10) : String(c.due_date).slice(0, 10);
     const days = diffDays(dueStr, today);
@@ -312,7 +324,9 @@ organiseRouter.post('/api/notifications/delete', async (req: Request, res: Respo
 });
 
 organiseRouter.get(['/api/organise', '/api/organise/items'], async (_req: Request, res: Response) => {
-  const rows = await sqlAll('SELECT * FROM organise_item ORDER BY category, sort_order, id') as Array<any>;
+  const rows = await findMany(organiseItemTable, {
+    orderBy: [asc(organiseItemTable.category), asc(organiseItemTable.sortOrder), asc(organiseItemTable.id)],
+  });
   const today = getFamilyToday();
   res.json({
     success: true,
@@ -380,7 +394,7 @@ organiseRouter.post(['/api/organise', '/api/organise/items'], requireAdult, asyn
         nextServiceMileage,
         parentId]);
 
-    const inserted = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [Number(info.lastInsertRowid)]);
+    const inserted = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, Number(info.lastInsertRowid)) });
     logActivity('organise_added', `Organise item '${title}' added in category '${category}'`);
     res.json({ success: true, item: formatOrganiseItem(inserted) });
   } catch (err: any) {
@@ -390,7 +404,7 @@ organiseRouter.post(['/api/organise', '/api/organise/items'], requireAdult, asyn
 
 organiseRouter.post(['/api/organise/:itemId/renew', '/api/organise/items/:itemId/renew'], requireAdult, async (req: Request, res: Response) => {
   const itemId = Number(req.params.itemId);
-  const row = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+  const row = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
   if (!row) {
     res.status(404).json({ success: false, error: 'Item not found' });
     return;
@@ -403,14 +417,14 @@ organiseRouter.post(['/api/organise/:itemId/renew', '/api/organise/items/:itemId
     row.due_date || getFamilyToday(),
     itemId]);
   logActivity('organise_renewed', `Renewed ${row.title} to ${newDue}`);
-  const updated = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]);
+  const updated = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
   res.json({ success: true, item: formatOrganiseItem(updated) });
 });
 
 organiseRouter.put(['/api/organise/:itemId', '/api/organise/items/:itemId'], requireAdult, async (req: Request, res: Response) => {
   try {
     const itemId = Number(req.params.itemId);
-    const existing = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+    const existing = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
     if (!existing) {
       res.status(404).json({ success: false, error: 'Item not found' });
       return;
@@ -488,7 +502,7 @@ organiseRouter.put(['/api/organise/:itemId', '/api/organise/items/:itemId'], req
       parentId,
       itemId]);
 
-    const updated = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]);
+    const updated = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
     logActivity('organise_updated', `Organise item '${title}' updated`);
     res.json({ success: true, item: formatOrganiseItem(updated) });
   } catch (err: any) {
@@ -502,7 +516,7 @@ organiseRouter.post(
   organisePhotoUpload.single('photo'),
   async (req: Request, res: Response) => {
     const itemId = Number(req.params.itemId);
-    const item = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+    const item = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
     if (!item) {
       res.status(404).json({ success: false, error: 'Item not found' });
       return;
@@ -534,33 +548,36 @@ organiseRouter.post(
 
 organiseRouter.delete(['/api/organise/:itemId', '/api/organise/items/:itemId'], requireAdult, async (req: Request, res: Response) => {
   const itemId = Number(req.params.itemId);
-  const item = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+  const item = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
   if (!item) {
     res.status(404).json({ success: false, error: 'Item not found' });
     return;
   }
-  await sqlRun('DELETE FROM organise_item WHERE parent_id = ?', [itemId]);
-  await sqlRun('DELETE FROM vehicle_service WHERE organise_item_id = ?', [itemId]);
-  await sqlRun('DELETE FROM organise_item WHERE id = ?', [itemId]);
+  await softDelete(organiseItemTable, eq(organiseItemTable.parentId, itemId));
+  await softDelete(vehicleServiceTable, eq(vehicleServiceTable.organiseItemId, itemId));
+  await softDelete(organiseItemTable, eq(organiseItemTable.id, itemId));
   logActivity('organise_deleted', `Organise item '${item.title}' deleted`);
   res.json({ success: true });
 });
 
 organiseRouter.get(['/api/organise/:itemId/services', '/api/organise/items/:itemId/services'], async (req: Request, res: Response) => {
   const itemId = Number(req.params.itemId);
-  const item = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]);
+  const item = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
   if (!item) {
     res.status(404).json({ success: false, error: 'Vehicle not found' });
     return;
   }
-  const services = await sqlAll('SELECT * FROM vehicle_service WHERE organise_item_id = ? ORDER BY service_date DESC, id DESC', [itemId]) as Array<any>;
+  const services = await findMany(vehicleServiceTable, {
+    where: eq(vehicleServiceTable.organiseItemId, itemId),
+    orderBy: [desc(vehicleServiceTable.serviceDate), desc(vehicleServiceTable.id)],
+  });
   res.json({ success: true, services: services.map(formatVehicleService) });
 });
 
 organiseRouter.post(['/api/organise/:itemId/services', '/api/organise/items/:itemId/services'], requireAdult, async (req: Request, res: Response) => {
   try {
     const itemId = Number(req.params.itemId);
-    const item = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+    const item = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
     if (!item) {
       res.status(404).json({ success: false, error: 'Vehicle not found' });
       return;
@@ -593,7 +610,7 @@ organiseRouter.post(['/api/organise/:itemId/services', '/api/organise/items/:ite
       await sqlRun('UPDATE organise_item SET next_service_mileage = ? WHERE id = ?', [nextServiceMileage, itemId]);
     }
 
-    const svc = await sqlOne('SELECT * FROM vehicle_service WHERE id = ?', [Number(info.lastInsertRowid)]);
+    const svc = await findOne(vehicleServiceTable, { where: eq(vehicleServiceTable.id, Number(info.lastInsertRowid)) });
     logActivity('vehicle_service_added', `Service '${serviceType}' added to '${item.title}'`);
     res.json({ success: true, service: formatVehicleService(svc) });
   } catch (err: any) {
@@ -605,12 +622,14 @@ organiseRouter.put(['/api/organise/:itemId/services/:serviceId', '/api/organise/
   try {
     const itemId = Number(req.params.itemId);
     const serviceId = Number(req.params.serviceId);
-    const svc = await sqlOne('SELECT * FROM vehicle_service WHERE id = ? AND organise_item_id = ?', [serviceId, itemId]) as any;
+    const svc = await findOne(vehicleServiceTable, {
+      where: and(eq(vehicleServiceTable.id, serviceId), eq(vehicleServiceTable.organiseItemId, itemId)),
+    });
     if (!svc) {
       res.status(404).json({ success: false, error: 'Service record not found' });
       return;
     }
-    const item = await sqlOne('SELECT * FROM organise_item WHERE id = ?', [itemId]) as any;
+    const item = await findOne(organiseItemTable, { where: eq(organiseItemTable.id, itemId) });
     const data = req.body || {};
 
     const serviceType = 'service_type' in data ? String(data.service_type || '').trim().slice(0, 200) : svc.service_type;
@@ -649,7 +668,7 @@ organiseRouter.put(['/api/organise/:itemId/services/:serviceId', '/api/organise/
       }
     }
 
-    const updated = await sqlOne('SELECT * FROM vehicle_service WHERE id = ?', [serviceId]);
+    const updated = await findOne(vehicleServiceTable, { where: eq(vehicleServiceTable.id, serviceId) });
     logActivity('vehicle_service_updated', `Service '${serviceType}' updated`);
     res.json({ success: true, service: formatVehicleService(updated) });
   } catch (err: any) {
@@ -660,12 +679,14 @@ organiseRouter.put(['/api/organise/:itemId/services/:serviceId', '/api/organise/
 organiseRouter.delete(['/api/organise/:itemId/services/:serviceId', '/api/organise/items/:itemId/services/:serviceId'], requireAdult, async (req: Request, res: Response) => {
   const itemId = Number(req.params.itemId);
   const serviceId = Number(req.params.serviceId);
-  const svc = await sqlOne('SELECT * FROM vehicle_service WHERE id = ? AND organise_item_id = ?', [serviceId, itemId]) as any;
+  const svc = await findOne(vehicleServiceTable, {
+    where: and(eq(vehicleServiceTable.id, serviceId), eq(vehicleServiceTable.organiseItemId, itemId)),
+  });
   if (!svc) {
     res.status(404).json({ success: false, error: 'Service record not found' });
     return;
   }
-  await sqlRun('DELETE FROM vehicle_service WHERE id = ?', [serviceId]);
+  await softDelete(vehicleServiceTable, eq(vehicleServiceTable.id, serviceId));
   logActivity('vehicle_service_deleted', `Service '${svc.service_type}' deleted`);
   res.json({ success: true });
 });

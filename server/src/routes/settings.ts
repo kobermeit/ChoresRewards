@@ -3,8 +3,11 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { and, asc, desc, eq, lte, ne, or } from 'drizzle-orm';
 import { AppSetting, logActivity, roundPoints } from '../db';
 import { sqlAll, sqlRun } from '../db/sql';
+import { findMany } from '../db/baseQuery';
+import { chore as choreTable, person as personTable } from '../db/schema';
 import { DATA_DIR, STATIC_DIR, UPLOADS_DIR } from '../config';
 import { requireAdult, checkPinHash, hashPin } from './auth';
 import { getFamilyToday, getLocalNowNaive, getAppTimezone, getDailyResetHour, addDays } from '../utils/time';
@@ -154,7 +157,12 @@ function screensaverPhotoUrls(list: Array<{ filename: string; uploaded_at?: numb
 export const settingsRouter = Router();
 
 async function handleGetSettings(_req: Request, res: Response) {
-  const family = (await sqlAll('SELECT * FROM person WHERE role != ? ORDER BY "order", id', ['family']) as Array<any>).map((p) => {
+  const family = (
+    await findMany(personTable, {
+      where: ne(personTable.role, 'family'),
+      orderBy: [asc(personTable.order), asc(personTable.id)],
+    })
+  ).map((p) => {
     const dynamicAge = calculateAge(p.dob, p.age);
     return {
       id: p.id,
@@ -174,7 +182,7 @@ async function handleGetSettings(_req: Request, res: Response) {
     };
   });
 
-  const allChores = await sqlAll('SELECT * FROM chore WHERE deleted = false ORDER BY id DESC') as Array<any>;
+  const allChores = await findMany(choreTable, { orderBy: desc(choreTable.id) });
 
   res.json({
     success: true,
@@ -344,7 +352,7 @@ async function handleSettingsPost(req: Request, res: Response) {
           ]);
         }
       } else {
-        const people = (await sqlAll('SELECT id FROM person')) as Array<{ id: number }>;
+        const people = await findMany<{ id: number }>(personTable);
         for (const p of people) {
           const k = `person_age_${p.id}`;
           if (k in data) {
@@ -687,8 +695,15 @@ settingsRouter.get('/api/screensaver/config', (_req: Request, res: Response) => 
 settingsRouter.get('/api/screensaver/chore_summary', async (_req: Request, res: Response) => {
   const today = getFamilyToday();
   const { weekdayLower } = getLocalNowNaive(getAppTimezone());
-  const peopleRows = await sqlAll('SELECT * FROM person ORDER BY "order", id') as Array<any>;
-  const openChores = await sqlAll('SELECT * FROM chore WHERE completed = false AND deleted = false AND (is_daily = false OR due_date <= ?)', [today]) as Array<any>;
+  const peopleRows = await findMany(personTable, {
+    orderBy: [asc(personTable.order), asc(personTable.id)],
+  });
+  const openChores = await findMany(choreTable, {
+    where: and(
+      eq(choreTable.completed, false),
+      or(eq(choreTable.isDaily, false), lte(choreTable.dueDate, today))
+    ),
+  });
 
   const people = peopleRows.map((p) => {
     const mine = openChores.filter((c) => {
@@ -799,8 +814,10 @@ const handleActivityLog = async (req: Request, res: Response) => {
   sql += ' ORDER BY date DESC, id DESC LIMIT 500';
   const logs = await sqlAll(sql, [...params]) as Array<any>;
 
-  const people = await sqlAll('SELECT name FROM person') as Array<{ name: string }>;
-  const completedChores = await sqlAll('SELECT assigned_to, points, date_completed, title FROM chore WHERE completed = true AND deleted = false') as Array<any>;
+  const people = await findMany<{ name: string }>(personTable);
+  const completedChores = await findMany(choreTable, {
+    where: eq(choreTable.completed, true),
+  });
 
   const choresByPerson: Record<string, number> = {};
   const monthlyChoresByPerson: Record<string, number> = {};
@@ -849,8 +866,11 @@ settingsRouter.get('/api/activity_log', handleActivityLog);
 settingsRouter.get('/api/activity_log_data', handleActivityLog);
 
 const handleChoreHistory = async (_req: Request, res: Response) => {
-  const completedChores = await sqlAll('SELECT * FROM chore WHERE completed = true AND deleted = false ORDER BY date_completed DESC') as Array<any>;
-  const people = await sqlAll('SELECT id, name, avatar FROM person') as Array<any>;
+  const completedChores = await findMany(choreTable, {
+    where: eq(choreTable.completed, true),
+    orderBy: desc(choreTable.dateCompleted),
+  });
+  const people = await findMany(personTable);
 
   const choresByPerson: Record<string, number> = {};
   const pointsByPerson: Record<string, number> = {};

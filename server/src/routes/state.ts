@@ -2,8 +2,11 @@ import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import path from 'path';
 import crypto from 'crypto';
+import { asc, eq, isNull, lte, or } from 'drizzle-orm';
 import { AppSetting, BADGE_DEFINITIONS, logActivity, roundPoints } from '../db';
 import { sqlAll, sqlRun } from '../db/sql';
+import { findMany } from '../db/baseQuery';
+import { chore as choreTable, person as personTable, reward as rewardTable } from '../db/schema';
 import { UPLOADS_DIR, APP_VERSION } from '../config';
 import { hashPin } from './auth';
 import { getAppTimezone, getMondayOfWeek, isChoreOverdue, isDayOfWeekScheduled, addDays } from '../utils/time';
@@ -44,11 +47,16 @@ export const stateRouter = Router();
 stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
   try {
     const familyToday = await ensureDailyReset();
-    const peopleRows = await sqlAll('SELECT * FROM person ORDER BY "order", id') as Array<any>;
+    const peopleRows = await findMany(personTable, {
+      orderBy: [asc(personTable.order), asc(personTable.id)],
+    });
     const needsSetup = peopleRows.length === 0;
 
     const choresRows = (
-      await sqlAll('SELECT * FROM chore WHERE deleted = false AND (is_daily = false OR due_date IS NULL OR due_date <= ?) ORDER BY due_date, id', [familyToday]) as Array<any>
+      await findMany(choreTable, {
+        where: or(eq(choreTable.isDaily, false), isNull(choreTable.dueDate), lte(choreTable.dueDate, familyToday)),
+        orderBy: [asc(choreTable.dueDate), asc(choreTable.id)],
+      })
     ).filter((c) => !c.is_daily || isDayOfWeekScheduled(familyToday, c.days_of_week));
 
     const overdueChoreIds: number[] = [];
@@ -101,7 +109,7 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       };
     });
 
-    const rewardsRows = await sqlAll('SELECT * FROM reward ORDER BY id') as Array<any>;
+    const rewardsRows = await findMany(rewardTable, { orderBy: asc(rewardTable.id) });
     const rewards = rewardsRows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -156,7 +164,7 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       personEarnedKeys[pidStr].push(b.badge_key);
     }
 
-    const totalCompletedRows = await sqlAll('SELECT assigned_to_id, COUNT(id) as cnt FROM chore WHERE completed = true AND assigned_to_id IS NOT NULL GROUP BY assigned_to_id') as Array<{ assigned_to_id: number; cnt: number }>;
+    const totalCompletedRows = await sqlAll('SELECT assigned_to_id, COUNT(id) as cnt FROM chore WHERE completed = true AND deleted = false AND assigned_to_id IS NOT NULL GROUP BY assigned_to_id') as Array<{ assigned_to_id: number; cnt: number }>;
     const personTotalCompleted: Record<string, number> = {};
     for (const row of totalCompletedRows) {
       personTotalCompleted[String(row.assigned_to_id)] = row.cnt;
@@ -358,7 +366,7 @@ async function handleSetupPost(req: Request, res: Response) {
 
     const errors: string[] = [];
     // Support both initial setup and re-running Setup Wizard from Settings (updating existing people)
-    const existingPeople = await sqlAll('SELECT * FROM person') as Array<any>;
+    const existingPeople = await findMany(personTable);
     const existingHasAdminWithPin = existingPeople.some((ep) => Boolean(ep.is_admin && ep.pin));
 
     if (existingPeople.length === 0 && peopleInput.length === 0) {

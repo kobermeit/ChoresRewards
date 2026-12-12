@@ -3,8 +3,11 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
+import { asc, desc, eq, inArray } from 'drizzle-orm';
 import { AppSetting, logActivity, normalizeShoppingKey } from '../db';
 import { sqlAll, sqlOne, sqlRun } from '../db/sql';
+import { findMany, findOne, restoreDeleted, softDelete } from '../db/baseQuery';
+import { recipes as recipesTable, shoppingCatalog as shoppingCatalogTable } from '../db/schema';
 import { UPLOADS_DIR } from '../config';
 import { downloadAndStoreImage } from '../services/imageDownloader';
 import { getMondayOfWeek, addDays } from '../utils/time';
@@ -256,7 +259,10 @@ let pantryStaplesCache: string[] | null = null;
 
 export async function hydratePantryCache(): Promise<string[]> {
   try {
-    const rows = await sqlAll('SELECT name FROM shopping_catalog WHERE is_staple = true ORDER BY name ASC') as Array<{ name: string }>;
+    const rows = await findMany<{ name: string }>(shoppingCatalogTable, {
+      where: eq(shoppingCatalogTable.isStaple, true),
+      orderBy: asc(shoppingCatalogTable.name),
+    });
     pantryStaplesCache = rows.map((r) => r.name);
   } catch {
     pantryStaplesCache = [];
@@ -398,7 +404,7 @@ export function getMealPlanForWeek(weekStartIso: string, numWeeks = 2) {
 export async function getAllRecipes(): Promise<Record<string, RecipeItem>> {
   let rows: Array<any> = [];
   try {
-    rows = await sqlAll('SELECT * FROM recipes ORDER BY title') as Array<any>;
+    rows = await findMany(recipesTable, { orderBy: asc(recipesTable.title) });
   } catch {
     rows = [];
   }
@@ -462,7 +468,10 @@ export async function upsertRecipe(input: {
   const mealKey = String(input.meal_key || title).toLowerCase().trim();
   let existing: any = null;
   try {
-    existing = await sqlOne('SELECT * FROM recipes WHERE meal_key = ?', [mealKey]) as any;
+    existing = await findOne(recipesTable, {
+      where: eq(recipesTable.mealKey, mealKey),
+      includeDeleted: true,
+    });
   } catch {
     existing = null;
   }
@@ -521,6 +530,8 @@ export async function upsertRecipe(input: {
         servings = excluded.servings,
         prep_time = excluded.prep_time,
         notion_id = COALESCE(excluded.notion_id, recipes.notion_id),
+        deleted = false,
+        deleted_at = NULL,
         updated_at = CURRENT_TIMESTAMP
     `, [mealKey, title, imageUrl, JSON.stringify(cleanedIngs), instructions, servings, prepTime, notionId]);
   } catch (err: any) {
@@ -563,24 +574,29 @@ export async function touchCatalogItemOnAdd(rawName: string, store = 'aldi', inc
   const norm = normalizeShoppingKey(cleanName);
   const nowIso = new Date().toISOString();
   try {
-    const existing = await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm]) as any;
+    const existing = await findOne(shoppingCatalogTable, {
+      where: eq(shoppingCatalogTable.normalizedKey, norm),
+      includeDeleted: true,
+    });
     if (existing) {
-      if (incrementCount) {
+      if (existing.deleted || incrementCount) {
         await sqlRun(`
           UPDATE shopping_catalog
-          SET times_added = COALESCE(times_added, 0) + 1,
-              last_added_at = ?,
+          SET deleted = false,
+              deleted_at = NULL,
+              times_added = COALESCE(times_added, 0) + ?,
+              last_added_at = CASE WHEN ? THEN ? ELSE last_added_at END,
               default_store = COALESCE(?, default_store)
           WHERE id = ?
-        `, [nowIso, store || existing.default_store, existing.id]);
+        `, [incrementCount ? 1 : 0, incrementCount, nowIso, store || existing.default_store, existing.id]);
       }
-      return await sqlOne('SELECT * FROM shopping_catalog WHERE id = ?', [existing.id]) as any;
+      return await findOne(shoppingCatalogTable, { where: eq(shoppingCatalogTable.id, existing.id) });
     } else {
       const info = await sqlRun(`
         INSERT INTO shopping_catalog (name, normalized_key, default_store, times_added, times_purchased, last_added_at)
         VALUES (?, ?, ?, 1, 0, ?)
       `, [cleanName, norm, store || 'aldi', nowIso]);
-      return await sqlOne('SELECT * FROM shopping_catalog WHERE id = ?', [info.lastInsertRowid]) as any;
+      return await findOne(shoppingCatalogTable, { where: eq(shoppingCatalogTable.id, Number(info.lastInsertRowid)) });
     }
   } catch (err: any) {
     return { name: cleanName, default_store: store || 'aldi' };
@@ -646,13 +662,18 @@ export async function recordCatalogPurchase(rawName: string, store = 'aldi', qty
   const now = new Date();
   const nowIso = now.toISOString();
 
-  let cat = await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm]) as any;
+  let cat = await findOne(shoppingCatalogTable, {
+    where: eq(shoppingCatalogTable.normalizedKey, norm),
+    includeDeleted: true,
+  });
   if (!cat) {
     const info = await sqlRun(`
       INSERT INTO shopping_catalog (name, normalized_key, default_store, times_added, times_purchased, last_added_at, last_purchased_at, created_at, updated_at)
       VALUES (?, ?, ?, 1, 1, ?, ?, ?, ?)
     `, [cleanName, norm, store || 'aldi', nowIso, nowIso, nowIso, nowIso]);
-    cat = await sqlOne('SELECT * FROM shopping_catalog WHERE id = ?', [info.lastInsertRowid]) as any;
+    cat = await findOne(shoppingCatalogTable, { where: eq(shoppingCatalogTable.id, Number(info.lastInsertRowid)) });
+  } else if (cat.deleted) {
+    await restoreDeleted(shoppingCatalogTable, eq(shoppingCatalogTable.id, cat.id));
   }
 
   // Insert purchase log record
@@ -691,7 +712,8 @@ export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: 
     const uncomputed = await sqlAll(`
       SELECT c.id
       FROM shopping_catalog c
-      WHERE c.avg_interval_days IS NULL
+      WHERE c.deleted = false
+        AND c.avg_interval_days IS NULL
         AND (
           SELECT COUNT(*) FROM shopping_purchase_log l WHERE l.catalog_id = c.id
         ) >= 2
@@ -708,7 +730,9 @@ export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: 
     // Non-blocking self-healing
   }
 
-  const catalog = await sqlAll('SELECT * FROM shopping_catalog ORDER BY times_added DESC, times_purchased DESC, name ASC') as Array<any>;
+  const catalog = await findMany(shoppingCatalogTable, {
+    orderBy: [desc(shoppingCatalogTable.timesAdded), desc(shoppingCatalogTable.timesPurchased), asc(shoppingCatalogTable.name)],
+  });
 
   const nowMs = Date.now();
 
@@ -1170,7 +1194,7 @@ householdRouter.post(['/api/recipes', '/api/recipes/save', '/api/save_recipe'], 
 householdRouter.post('/api/recipes/delete', async (req: Request, res: Response) => {
   const mealKey = String(req.body?.meal_key || '').trim().toLowerCase();
   if (mealKey) {
-    await sqlRun('DELETE FROM recipes WHERE meal_key = ?', [mealKey]);
+    await softDelete(recipesTable, eq(recipesTable.mealKey, mealKey));
     const ingMap = getMealIngredients();
     delete ingMap[mealKey];
     AppSetting.set('meal_ingredients_json', JSON.stringify(ingMap));
@@ -1363,7 +1387,9 @@ householdRouter.post(
           let uncataloged = true;
           let cat: any = null;
           try {
-            cat = (await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm])) as any;
+            cat = await findOne(shoppingCatalogTable, {
+              where: eq(shoppingCatalogTable.normalizedKey, norm),
+            });
             if (cat) {
               store = cat.default_store || 'aldi';
               uncataloged = false;
@@ -1471,7 +1497,10 @@ householdRouter.post('/api/settings/test_gemini', async (req: Request, res: Resp
 // Household Pantry Endpoints (backed by shopping_catalog.is_staple)
 householdRouter.get('/api/pantry', async (_req: Request, res: Response) => {
   try {
-    const items = await sqlAll('SELECT * FROM shopping_catalog WHERE is_staple = true ORDER BY name ASC') as Array<any>;
+    const items = await findMany(shoppingCatalogTable, {
+      where: eq(shoppingCatalogTable.isStaple, true),
+      orderBy: asc(shoppingCatalogTable.name),
+    });
     res.json({
       success: true,
       items: items.map((i) => i.name),
@@ -1489,12 +1518,15 @@ householdRouter.post('/api/pantry/toggle', async (req: Request, res: Response) =
 
   let item;
   if (id) {
-    item = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), updated_at = NOW() WHERE id = ? RETURNING *', [id]);
+    item = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), updated_at = NOW() WHERE id = ? AND deleted = false RETURNING *', [id]);
   } else if (name) {
     const norm = normalizeShoppingKey(name);
-    const existing = await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm]);
+    const existing = await findOne(shoppingCatalogTable, {
+      where: eq(shoppingCatalogTable.normalizedKey, norm),
+      includeDeleted: true,
+    });
     if (existing) {
-      item = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), updated_at = NOW() WHERE id = ? RETURNING *', [existing.id]);
+      item = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), deleted = false, deleted_at = NULL, updated_at = NOW() WHERE id = ? RETURNING *', [existing.id]);
     } else {
       item = await sqlOne(
         'INSERT INTO shopping_catalog (name, normalized_key, default_store, is_staple, times_added, times_purchased) VALUES (?, ?, ?, true, 1, 0) RETURNING *',
@@ -1519,9 +1551,12 @@ householdRouter.post('/api/pantry/add', async (req: Request, res: Response) => {
     return;
   }
   const norm = normalizeShoppingKey(name);
-  let item = await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm]);
+  let item = await findOne(shoppingCatalogTable, {
+    where: eq(shoppingCatalogTable.normalizedKey, norm),
+    includeDeleted: true,
+  });
   if (item) {
-    item = await sqlOne('UPDATE shopping_catalog SET is_staple = true, updated_at = NOW() WHERE id = ? RETURNING *', [item.id]);
+    item = await sqlOne('UPDATE shopping_catalog SET is_staple = true, deleted = false, deleted_at = NULL, updated_at = NOW() WHERE id = ? RETURNING *', [item.id]);
   } else {
     item = await sqlOne(
       'INSERT INTO shopping_catalog (name, normalized_key, default_store, is_staple, times_added, times_purchased) VALUES (?, ?, ?, true, 1, 0) RETURNING *',
@@ -1539,12 +1574,15 @@ householdRouter.post('/api/pantry', async (req: Request, res: Response) => {
     if (rawItems) {
       const cleanNames = rawItems.map((n: string) => String(n || '').trim()).filter(Boolean);
       // Reset all staples
-      await sqlRun('UPDATE shopping_catalog SET is_staple = false');
+      await sqlRun('UPDATE shopping_catalog SET is_staple = false WHERE deleted = false');
       for (const name of cleanNames) {
         const norm = normalizeShoppingKey(name);
-        const existing = (await sqlOne('SELECT id FROM shopping_catalog WHERE normalized_key = ?', [norm])) as any;
+        const existing = await findOne(shoppingCatalogTable, {
+          where: eq(shoppingCatalogTable.normalizedKey, norm),
+          includeDeleted: true,
+        });
         if (existing) {
-          await sqlRun('UPDATE shopping_catalog SET is_staple = true, updated_at = NOW() WHERE id = ?', [existing.id]);
+          await sqlRun('UPDATE shopping_catalog SET is_staple = true, deleted = false, deleted_at = NULL, updated_at = NOW() WHERE id = ?', [existing.id]);
         } else {
           await sqlRun(
             'INSERT INTO shopping_catalog (name, normalized_key, default_store, is_staple, times_added, times_purchased) VALUES (?, ?, ?, true, 1, 0)',
@@ -1553,7 +1591,10 @@ householdRouter.post('/api/pantry', async (req: Request, res: Response) => {
         }
       }
       await hydratePantryCache();
-      const updated = (await sqlAll('SELECT * FROM shopping_catalog WHERE is_staple = true ORDER BY name ASC')) as Array<any>;
+      const updated = await findMany(shoppingCatalogTable, {
+        where: eq(shoppingCatalogTable.isStaple, true),
+        orderBy: asc(shoppingCatalogTable.name),
+      });
       res.json({ success: true, items: updated.map((i) => i.name), catalog_items: updated });
       return;
     }
@@ -1561,9 +1602,12 @@ householdRouter.post('/api/pantry', async (req: Request, res: Response) => {
     const name = String(req.body?.name || '').trim();
     if (name) {
       const norm = normalizeShoppingKey(name);
-      let item = (await sqlOne('SELECT * FROM shopping_catalog WHERE normalized_key = ?', [norm])) as any;
+      let item = await findOne(shoppingCatalogTable, {
+        where: eq(shoppingCatalogTable.normalizedKey, norm),
+        includeDeleted: true,
+      });
       if (item) {
-        item = await sqlOne('UPDATE shopping_catalog SET is_staple = true, updated_at = NOW() WHERE id = ? RETURNING *', [item.id]);
+        item = await sqlOne('UPDATE shopping_catalog SET is_staple = true, deleted = false, deleted_at = NULL, updated_at = NOW() WHERE id = ? RETURNING *', [item.id]);
       } else {
         item = await sqlOne(
           'INSERT INTO shopping_catalog (name, normalized_key, default_store, is_staple, times_added, times_purchased) VALUES (?, ?, ?, true, 1, 0) RETURNING *',
@@ -1591,9 +1635,9 @@ householdRouter.post('/api/shopping/catalog/toggle_staple', async (req: Request,
   const explicit = req.body?.is_staple;
   let updated;
   if (typeof explicit === 'boolean') {
-    updated = await sqlOne('UPDATE shopping_catalog SET is_staple = ?, updated_at = NOW() WHERE id = ? RETURNING *', [explicit, id]);
+    updated = await sqlOne('UPDATE shopping_catalog SET is_staple = ?, updated_at = NOW() WHERE id = ? AND deleted = false RETURNING *', [explicit, id]);
   } else {
-    updated = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), updated_at = NOW() WHERE id = ? RETURNING *', [id]);
+    updated = await sqlOne('UPDATE shopping_catalog SET is_staple = NOT COALESCE(is_staple, false), updated_at = NOW() WHERE id = ? AND deleted = false RETURNING *', [id]);
   }
   await hydratePantryCache();
   if (!updated) {
@@ -1802,13 +1846,13 @@ householdRouter.post('/api/shopping/catalog/delete', async (req: Request, res: R
     return;
   }
 
-  const placeholders = ids.map(() => '?').join(',');
   // Find names/keys of deleted items to also remove them from active shopping list if present
-  const itemsToDelete = await sqlAll(`SELECT id, name, normalized_key FROM shopping_catalog WHERE id IN (${placeholders})`, [...ids]) as any[];
+  const itemsToDelete = await findMany(shoppingCatalogTable, {
+    where: inArray(shoppingCatalogTable.id, ids),
+  });
   const deletedNormKeys = new Set(itemsToDelete.map((it) => it.normalized_key));
 
-  await sqlRun(`DELETE FROM shopping_purchase_log WHERE catalog_id IN (${placeholders})`, [...ids]);
-  const result = await sqlRun(`DELETE FROM shopping_catalog WHERE id IN (${placeholders})`, [...ids]);
+  const result = await softDelete(shoppingCatalogTable, inArray(shoppingCatalogTable.id, ids));
 
   logActivity('shopping_catalog_deleted', `Deleted ${result.changes} items from shopping catalog`);
   const shopping = getShoppingData();

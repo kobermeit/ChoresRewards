@@ -44,7 +44,23 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
+  const [placement, setPlacement] = useState<'bottom' | 'top'>('bottom');
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // Position popover (flip upward if near the bottom of viewport)
+  useEffect(() => {
+    if (open && containerRef.current) {
+      const rect = containerRef.current.getBoundingClientRect();
+      const viewportHeight = window.innerHeight;
+      const spaceBelow = viewportHeight - rect.bottom;
+      const spaceAbove = rect.top;
+      if (spaceBelow < 260 && spaceAbove > spaceBelow) {
+        setPlacement('top');
+      } else {
+        setPlacement('bottom');
+      }
+    }
+  }, [open]);
 
   // Close when clicking outside
   useEffect(() => {
@@ -226,14 +242,16 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
       {/* Floating Popover Menu */}
       {open && (
         <div
-          className="cr-custom-dropdown-popover"
+          className={`cr-custom-dropdown-popover cr-placement-${placement}`.trim()}
           style={{
             position: 'absolute',
-            top: 'calc(100% + 4px)',
+            ...(placement === 'top'
+              ? { bottom: 'calc(100% + 4px)', top: 'auto' }
+              : { top: 'calc(100% + 4px)', bottom: 'auto' }),
             left: 0,
             right: 0,
             minWidth: '100%',
-            zIndex: 300,
+            zIndex: 9500,
             background: 'rgba(15, 23, 42, 0.98)',
             backdropFilter: 'blur(16px)',
             WebkitBackdropFilter: 'blur(16px)',
@@ -245,7 +263,7 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
             display: 'flex',
             flexDirection: 'column',
             gap: 4,
-            animation: 'dropdownFadeDown 0.12s ease-out',
+            animation: placement === 'top' ? 'dropdownFadeUp 0.12s ease-out' : 'dropdownFadeDown 0.12s ease-out',
             boxSizing: 'border-box',
           }}
         >
