@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../../context/AppContext';
 import { apiGet, apiPost } from '../../../api';
-import { Button, Input } from '../../../components/ui';
+import { Button, SearchInput } from '../../../components/ui';
 
 export const PantrySettingsTab: React.FC = () => {
-  const { data, refresh, showToast } = useApp();
+  const { data, refresh, lastFetchedAt, showToast } = useApp();
   const [items, setItems] = useState<string[]>([]);
   const [newItem, setNewItem] = useState('');
   const [loading, setLoading] = useState(false);
@@ -43,7 +43,7 @@ export const PantrySettingsTab: React.FC = () => {
 
   useEffect(() => {
     loadPantry();
-  }, [data?.shopping?.pantry]);
+  }, [data?.shopping?.pantry, lastFetchedAt]);
 
   const intel = (data?.shopping_intelligence ||
     data?.shopping?.intelligence ||
@@ -135,7 +135,7 @@ export const PantrySettingsTab: React.FC = () => {
           style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}
         >
           <div style={{ flex: 1, position: 'relative' }}>
-            <Input
+            <SearchInput
               label="Add Pantry Item"
               placeholder="Search catalog or type staple (e.g. Olive oil, Sea salt, Rosemary)…"
               value={newItem}
@@ -143,6 +143,7 @@ export const PantrySettingsTab: React.FC = () => {
                 setNewItem(e.target.value);
                 setSuggestionsOpen(true);
               }}
+              onClear={() => setNewItem('')}
               onFocus={() => setSuggestionsOpen(true)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') setSuggestionsOpen(false);

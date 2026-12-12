@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Chore, Person } from '../../../types';
 import { Badge, Button, PointsBadge } from '../../../components/ui';
 import { Modal } from '../../../components/common/Modal';
+import { useApp } from '../../../context/AppContext';
 import { apiGet, resolveAssetUrl } from '../../../api';
 import { detectChoreIcon, formatDaysTag } from '../choreUtils';
 
@@ -61,6 +62,7 @@ export const ChoreDetailModal: React.FC<ChoreDetailModalProps> = ({
   onUndo,
   onStartTimer,
 }) => {
+  const { lastFetchedAt } = useApp();
   const [tab, setTab] = useState<'details' | 'history'>('details');
   const [history, setHistory] = useState<ChoreHistoryPayload | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -70,6 +72,10 @@ export const ChoreDetailModal: React.FC<ChoreDetailModalProps> = ({
     if (!choreId) return;
     setTab('details');
     setHistory(null);
+  }, [choreId]);
+
+  useEffect(() => {
+    if (!choreId) return;
     setLoadingHistory(true);
     let cancelled = false;
     apiGet<ChoreHistoryPayload>(`chore_history/${choreId}`, 8000)
@@ -83,7 +89,7 @@ export const ChoreDetailModal: React.FC<ChoreDetailModalProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [choreId]);
+  }, [choreId, lastFetchedAt]);
 
   const chartMax = useMemo(() => {
     if (!history) return 1;

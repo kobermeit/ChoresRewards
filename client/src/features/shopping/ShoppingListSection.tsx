@@ -3,15 +3,12 @@ import { useApp } from '../../context/AppContext';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { pruneShoppingCheckedOverrides, setShoppingCheckedOverride } from '../../store/uiSlice';
 import { apiPost } from '../../api';
-import { ShoppingStore, ShoppingCatalogItem } from '../../types';
+import { ShoppingStore } from '../../types';
 import { PageContainer, Button, IconButton, WheelPickerOverlay } from '../../components/ui';
 import { ItemQuickAddBar } from '../../components/common/ItemQuickAddBar';
 import { ShoppingStoreLane } from './components/ShoppingStoreLane';
 import { NewStoreModal } from './components/NewStoreModal';
-import { ShoppingHistoryModal } from './components/ShoppingHistoryModal';
-import { ShoppingPopularModal } from './components/ShoppingPopularModal';
-import { ShoppingSuggestedModal } from './components/ShoppingSuggestedModal';
-import { ManageCatalogModal } from './components/ManageCatalogModal';
+import { ShoppingIntelligenceModal, ShoppingIntelTab } from './components/ShoppingIntelligenceModal';
 
 /** Shared empty fallback so a missing/repaired field never creates a new object identity each render. */
 const EMPTY_CHECKS: Record<string, boolean> = {};
@@ -32,10 +29,7 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
 
   const [shoppingStore, setShoppingStore] = useState('');
   const [hideChecked, setHideChecked] = useState(false);
-  const [frequentlyModalOpen, setFrequentlyModalOpen] = useState(false);
-  const [suggestedModalOpen, setSuggestedModalOpen] = useState(false);
-  const [recentlyPurchasedOpen, setRecentlyPurchasedOpen] = useState(false);
-  const [manageCatalogModalOpen, setManageCatalogModalOpen] = useState(false);
+  const [intelModalTab, setIntelModalTab] = useState<ShoppingIntelTab | null>(null);
   const [newStoreModalOpen, setNewStoreModalOpen] = useState(false);
   const [quantityPickerTarget, setQuantityPickerTarget] = useState<{
     key: string;
@@ -216,27 +210,6 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
     await refresh();
   };
 
-  const handleBatchAddPool = async (keysRecord: Record<string, boolean>, pool: ShoppingCatalogItem[]) => {
-    const selected = pool.filter((item) => keysRecord[item.normalized_key]);
-    if (selected.length === 0) {
-      showToast('No items selected', { type: 'warning' });
-      return;
-    }
-    try {
-      await apiPost('shopping/batch_add', {
-        items: selected.map((s) => ({
-          name: s.name,
-          qty: '',
-          store: s.default_store || stores[0]?.id || 'aldi',
-        })),
-      });
-      showToast(`Added ${selected.length} items to shopping list!`);
-      await refresh();
-    } catch (err: any) {
-      showToast(err?.message || 'Failed to batch add items', { type: 'error' });
-    }
-  };
-
   return (
     <PageContainer
       className="shopping-page-container"
@@ -264,8 +237,8 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
             size="sm"
             icon="fas fa-star"
             className="shopping-toolbar-btn shopping-toolbar-btn-frequent"
-            onClick={() => setFrequentlyModalOpen(true)}
-            title="Add popular staples"
+            onClick={() => setIntelModalTab('popular')}
+            title="Add popular items"
           >
             <span className="shopping-btn-label">Popular ({intel.frequently_added?.length || 0})</span>
           </Button>
@@ -274,21 +247,31 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
             size="sm"
             icon="fas fa-lightbulb"
             className="shopping-toolbar-btn shopping-toolbar-btn-suggested"
-            onClick={() => setSuggestedModalOpen(true)}
+            onClick={() => setIntelModalTab('suggested')}
             title="Suggested restock based on purchase frequency"
           >
-            <span className="shopping-btn-label">Suggested ({intel.suggested?.length || 0})</span>
+            <span className="shopping-btn-label">Restock ({intel.suggested?.length || 0})</span>
           </Button>
           <Button
             variant="secondary"
             size="sm"
             icon="fas fa-clock-rotate-left"
             className="shopping-toolbar-btn shopping-toolbar-btn-history"
-            onClick={() => setRecentlyPurchasedOpen(true)}
-            title="View purchased history"
+            onClick={() => setIntelModalTab('history')}
+            title="View purchased history & catalog"
           >
             <span className="shopping-btn-label">History</span>
           </Button>
+          <IconButton
+            shape="circle"
+            variant="ghost"
+            size="sm"
+            className="shopping-toolbar-btn shopping-icon-btn"
+            onClick={() => setIntelModalTab('catalog')}
+            icon="fas fa-boxes-stacked"
+            aria-label="Manage Shopping Catalog"
+            title="Manage Shopping Catalog"
+          />
           <IconButton
             shape="circle"
             variant={hideChecked ? 'primary' : 'ghost'}
@@ -349,35 +332,32 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
         onSaveStore={handleSaveNewStore}
       />
 
-      <ShoppingHistoryModal
-        open={recentlyPurchasedOpen}
-        onClose={() => setRecentlyPurchasedOpen(false)}
-        history={intel.recently_purchased || []}
-        onReAdd={handleSelectComboboxItem}
-        onOpenManageCatalog={() => {
-          setRecentlyPurchasedOpen(false);
-          setManageCatalogModalOpen(true);
-        }}
-      />
-
-      <ManageCatalogModal
-        open={manageCatalogModalOpen}
-        onClose={() => setManageCatalogModalOpen(false)}
-        catalog={intel.catalog || []}
-      />
-
-      <ShoppingPopularModal
-        open={frequentlyModalOpen}
-        onClose={() => setFrequentlyModalOpen(false)}
+      <ShoppingIntelligenceModal
+        open={intelModalTab !== null}
+        initialTab={intelModalTab || 'popular'}
+        onClose={() => setIntelModalTab(null)}
         frequentlyAdded={intel.frequently_added || []}
-        onBatchAdd={(keys) => handleBatchAddPool(keys, intel.frequently_added || [])}
-      />
-
-      <ShoppingSuggestedModal
-        open={suggestedModalOpen}
-        onClose={() => setSuggestedModalOpen(false)}
         suggested={intel.suggested || []}
-        onBatchAdd={(keys) => handleBatchAddPool(keys, intel.suggested || [])}
+        history={intel.recently_purchased || []}
+        catalog={intel.catalog || []}
+        onBatchAddItems={async (itemsToAdd) => {
+          try {
+            await apiPost('shopping/batch_add', {
+              items: itemsToAdd.map((it) => ({
+                name: it.name,
+                qty: it.qty || '',
+                store: it.store,
+              })),
+            });
+            showToast(`Added ${itemsToAdd.length} item${itemsToAdd.length === 1 ? '' : 's'} to shopping list!`);
+            await refresh();
+            return true;
+          } catch (err: any) {
+            showToast(err?.message || 'Failed to batch add items', { type: 'error' });
+            return false;
+          }
+        }}
+        onAddNewStore={() => setNewStoreModalOpen(true)}
       />
 
       {quantityPickerTarget && (

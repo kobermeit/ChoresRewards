@@ -483,6 +483,57 @@
   border: 1px solid rgba(56, 189, 248, 0.55);
 }
 
+/* SearchInput prefix/suffix gutter isolation */
+.cr-search-input-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.cr-search-input-wrap .cr-search-input {
+  padding-right: 34px !important;
+}
+
+.cr-search-input-wrap .cr-search-input--with-icon {
+  padding-left: 34px !important;
+}
+
+.cr-search-prefix-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  opacity: 0.45;
+  font-size: 0.82rem;
+}
+
+.cr-search-clear-btn {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.7);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  font-size: 0.74rem;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cr-search-clear-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
 /* ==========================================================================
    Modals & Dialogs (Unified Primitive System controlled by tokens)
    ========================================================================== */

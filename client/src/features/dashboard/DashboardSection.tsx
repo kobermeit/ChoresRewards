@@ -131,7 +131,18 @@ export const DashboardSection: React.FC = () => {
         (e) => e.start_date_iso === todayIso || (e.start_date_iso <= todayIso && e.end_date_iso && e.end_date_iso >= todayIso)
       );
     }
-    return events.slice(0, 6);
+
+    // Rolling 7-day window starting today (today through today + 6 days)
+    const weekEndDate = new Date(baseDate);
+    weekEndDate.setDate(weekEndDate.getDate() + 6);
+    const weekEndIso = `${weekEndDate.getFullYear()}-${String(weekEndDate.getMonth() + 1).padStart(2, '0')}-${String(weekEndDate.getDate()).padStart(2, '0')}`;
+    return events
+      .filter((e) => {
+        const start = e.start_date_iso || '';
+        const end = e.end_date_iso || start;
+        return start <= weekEndIso && end >= todayIso;
+      })
+      .slice(0, 6);
   }, [data?.google_calendar, data?.calendar_events, data?.current_date, dateFilter]);
 
   // Shopping preview - synchronize with ShoppingListSection (only count active general items + ingredients for active planned meals)

@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { resolveAssetUrl } from '../../api';
+import { SearchInput } from './Input';
 
 export interface CustomDropdownOption {
   value: string;
@@ -270,11 +271,11 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
           {/* Optional Filter Input (Explicitly NO auto-focus so mobile keyboards don't pop up unprompted) */}
           {showFilter && (
             <div style={{ padding: '2px 4px 6px', borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
-              <input
-                type="text"
+              <SearchInput
                 placeholder={filterPlaceholder}
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
+                onClear={() => setFilter('')}
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="none"
@@ -286,13 +287,10 @@ export const CustomDropdown: React.FC<CustomDropdownProps> = ({
                   width: '100%',
                   height: 30,
                   fontSize: '0.82rem',
-                  padding: '0 8px',
                   borderRadius: 6,
                   border: '1px solid rgba(255,255,255,0.14)',
                   background: 'rgba(0,0,0,0.3)',
                   color: '#f8fafc',
-                  outline: 'none',
-                  boxSizing: 'border-box',
                 }}
               />
             </div>

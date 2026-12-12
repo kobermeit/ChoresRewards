@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Button } from '../ui';
-import { CustomDropdown } from '../ui/CustomDropdown';
+import { Button, StoreSelector, SearchInput } from '../ui';
 import { ShoppingStore, ShoppingCatalogItem } from '../../types';
 
 export function getCleanStoreName(storeId?: string, storeList?: ShoppingStore[]): string {
@@ -156,8 +155,7 @@ export const ItemQuickAddBar: React.FC<ItemQuickAddBarProps> = ({
     <div className={`shopping-manage-block ${className}`} style={{ margin: '8px 0 12px 0' }}>
       <div className="shopping-add-row" style={{ position: 'relative' }}>
         <div className="shopping-combobox-wrap" ref={comboboxRef}>
-          <input
-            type="text"
+          <SearchInput
             className="modern-input"
             placeholder={placeholder}
             value={search}
@@ -165,6 +163,10 @@ export const ItemQuickAddBar: React.FC<ItemQuickAddBarProps> = ({
             onChange={(e) => {
               setSearch(e.target.value);
               setComboboxOpen(true);
+            }}
+            onClear={() => {
+              setSearch('');
+              setComboboxOpen(false);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -211,20 +213,11 @@ export const ItemQuickAddBar: React.FC<ItemQuickAddBarProps> = ({
             </div>
           )}
         </div>
-        <CustomDropdown
+        <StoreSelector
+          stores={stores}
           value={activeStore}
-          onChange={(val) => {
-            if (val === '__add_new_store__') {
-              if (onAddNewStore) onAddNewStore();
-            } else {
-              handleSetStore(val);
-            }
-          }}
-          options={[
-            ...stores.map((s) => ({ value: s.id, label: s.name, icon: s.icon })),
-            ...(onAddNewStore ? [{ value: '__add_new_store__', label: '+ Add store…', action: true }] : []),
-          ]}
-          showFilter={false}
+          onChange={handleSetStore}
+          onAddNewStore={onAddNewStore}
           height={38}
           className="shopping-store-dropdown"
           style={{ flex: '0 0 auto', width: 160, minWidth: 130 }}

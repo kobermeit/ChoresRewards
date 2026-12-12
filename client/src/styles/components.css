@@ -5147,7 +5147,7 @@ body.side-nav-body-collapsed { padding-left: 8px; }
 .shopping-combobox-wrap .modern-input {
   height: 38px !important;
   max-height: 38px !important;
-  padding: 0 12px !important;
+  padding: 0 12px;
   font-size: 0.88rem !important;
   width: 100% !important;
   box-sizing: border-box !important;

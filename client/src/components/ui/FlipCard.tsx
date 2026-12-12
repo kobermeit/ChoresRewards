@@ -59,11 +59,15 @@ export const FlipCard: React.FC<FlipCardProps> = ({
         {/* Front Face */}
         <div
           className="cr-flip-card-front"
+          aria-hidden={isFlipped}
           style={{
             width: '100%',
             height: '100%',
             backfaceVisibility: 'hidden',
             WebkitBackfaceVisibility: 'hidden',
+            transform: 'rotateY(0deg)',
+            zIndex: isFlipped ? 0 : 2,
+            pointerEvents: isFlipped ? 'none' : 'auto',
           }}
         >
           {front}
@@ -72,6 +76,7 @@ export const FlipCard: React.FC<FlipCardProps> = ({
         {/* Back Face */}
         <div
           className="cr-flip-card-back"
+          aria-hidden={!isFlipped}
           style={{
             position: 'absolute',
             top: 0,
@@ -81,6 +86,8 @@ export const FlipCard: React.FC<FlipCardProps> = ({
             backfaceVisibility: 'hidden',
             WebkitBackfaceVisibility: 'hidden',
             transform: 'rotateY(180deg)',
+            zIndex: isFlipped ? 2 : 0,
+            pointerEvents: isFlipped ? 'auto' : 'none',
           }}
         >
           {back}

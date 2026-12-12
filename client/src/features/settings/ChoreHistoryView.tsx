@@ -1,19 +1,22 @@
 import React, { useState, useEffect } from 'react';
+import { useApp } from '../../context/AppContext';
 import { useNavigation } from '../../hooks/useSettings';
 import { apiGet, resolveAvatarUrl } from '../../api';
 import { Button, WipBanner } from '../../components/ui';
 
 export const ChoreHistoryView: React.FC = () => {
-  const { navigate: setActiveView } = useNavigation();
+  const { lastFetchedAt } = useApp();
+  const { activeView, navigate: setActiveView } = useNavigation();
   const [historyData, setHistoryData] = useState<any>(null);
 
   useEffect(() => {
+    if (activeView !== 'chore_history') return;
     apiGet<any>('chore_history?days=30')
       .then((res) => {
         if (res?.success) setHistoryData(res);
       })
       .catch(() => {});
-  }, []);
+  }, [lastFetchedAt, activeView]);
 
   return (
     <div style={{ padding: '20px 0' }}>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
+import { useNavigation } from '../hooks/useSettings';
 import { apiDelete, apiGet, apiPost, apiPut, resolveAssetUrl } from '../api';
 import { OrganiseItem, VehicleService } from '../types';
 import { SectionHelpTip } from './HelpTooltipAndView';
@@ -11,7 +12,8 @@ export interface OrganiseSectionProps {
 }
 
 export const OrganiseSection: React.FC<OrganiseSectionProps> = ({ isStandalonePage = false }) => {
-  const { showToast } = useApp();
+  const { showToast, lastFetchedAt } = useApp();
+  const { activeView } = useNavigation();
   const [items, setItems] = useState<OrganiseItem[]>([]);
   const [filterTab, setFilterTab] = useState<'all' | 'cars' | 'bills'>('all');
 
@@ -50,8 +52,10 @@ export const OrganiseSection: React.FC<OrganiseSectionProps> = ({ isStandalonePa
   }, []);
 
   useEffect(() => {
-    loadItems();
-  }, [loadItems]);
+    if (activeView === 'organise' || !isStandalonePage) {
+      loadItems();
+    }
+  }, [loadItems, lastFetchedAt, activeView, isStandalonePage]);
 
   const handleCreateItem = async (e: React.FormEvent) => {
     e.preventDefault();

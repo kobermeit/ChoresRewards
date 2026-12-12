@@ -18,6 +18,7 @@ export * from './Overlay';
 export * from './CardShell';
 export * from './TimerRing';
 export * from './CustomDropdown';
+export * from './StoreSelector';
 export * from './AssigneeSelect';
 export * from './PointsBadge';
 export * from './AssigneeBadge';

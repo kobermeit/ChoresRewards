@@ -74,7 +74,7 @@ export const Header: React.FC = () => {
     fetchNotifs();
     const interval = setInterval(fetchNotifs, 60000);
     return () => clearInterval(interval);
-  }, [data?.chores, adultMode]);
+  }, [data?.chores, adultMode, lastFetchedAt]);
 
 function formatAestDateTime(date: Date | null | undefined): string {
   if (!date) return 'Not yet fetched';

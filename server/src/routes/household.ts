@@ -608,6 +608,44 @@ export async function touchCatalogItemOnAdd(rawName: string, store = 'aldi', inc
  * purchase events in `shopping_purchase_log`. Purchases within the same 12-hour window are clustered
  * as a single shopping trip. Returns an exponential moving average (EMA) or null if fewer than 2 trips.
  */
+/**
+ * Compute median inter-trip replenishment interval in days from ascending/unordered
+ * purchase timestamps, clustering checkoffs within 12 hours as one shopping trip.
+ */
+function computeMedianIntervalFromDates(purchasedAtList: string[]): number | null {
+  if (!purchasedAtList || purchasedAtList.length < 2) return null;
+
+  const times = purchasedAtList
+    .map((ts) => (ts ? new Date(ts).getTime() : NaN))
+    .filter((t) => !isNaN(t))
+    .sort((a, b) => a - b);
+
+  if (times.length < 2) return null;
+
+  const tripTimes: number[] = [];
+  for (const t of times) {
+    if (tripTimes.length === 0 || t - tripTimes[tripTimes.length - 1] >= 12 * 3600 * 1000) {
+      tripTimes.push(t);
+    }
+  }
+
+  if (tripTimes.length < 2) return null;
+
+  const gaps: number[] = [];
+  for (let i = 1; i < tripTimes.length; i++) {
+    const gapDays = (tripTimes[i] - tripTimes[i - 1]) / (1000 * 86400);
+    if (gapDays >= 0.5 && gapDays <= 180) {
+      gaps.push(gapDays);
+    }
+  }
+
+  if (gaps.length === 0) return null;
+  gaps.sort((a, b) => a - b);
+  const mid = Math.floor(gaps.length / 2);
+  const median = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2;
+  return Number(median.toFixed(1));
+}
+
 export async function calculateCatalogInterval(catalogId: number): Promise<number | null> {
   try {
     const logs = await sqlAll(`
@@ -617,38 +655,7 @@ export async function calculateCatalogInterval(catalogId: number): Promise<numbe
       ORDER BY purchased_at ASC
     `, [catalogId]) as Array<{ purchased_at: string }>;
 
-    if (!logs || logs.length < 2) return null;
-
-    const tripTimes: number[] = [];
-    for (const row of logs) {
-      if (!row.purchased_at) continue;
-      const t = new Date(row.purchased_at).getTime();
-      if (isNaN(t)) continue;
-      if (tripTimes.length === 0) {
-        tripTimes.push(t);
-      } else {
-        const lastT = tripTimes[tripTimes.length - 1];
-        if (t - lastT >= 12 * 3600 * 1000) {
-          tripTimes.push(t);
-        }
-      }
-    }
-
-    if (tripTimes.length < 2) return null;
-
-    let runningAvg: number | null = null;
-    for (let i = 1; i < tripTimes.length; i++) {
-      const gapDays = (tripTimes[i] - tripTimes[i - 1]) / (1000 * 86400);
-      if (gapDays >= 0.5 && gapDays <= 180) {
-        if (runningAvg === null) {
-          runningAvg = gapDays;
-        } else {
-          runningAvg = runningAvg * 0.65 + gapDays * 0.35;
-        }
-      }
-    }
-
-    return runningAvg !== null ? Number(runningAvg.toFixed(1)) : null;
+    return computeMedianIntervalFromDates(logs.map((r) => r.purchased_at));
   } catch (err) {
     console.warn('[household] calculateCatalogInterval error:', err);
     return null;
@@ -731,81 +738,140 @@ export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: 
   }
 
   const catalog = await findMany(shoppingCatalogTable, {
-    orderBy: [desc(shoppingCatalogTable.timesAdded), desc(shoppingCatalogTable.timesPurchased), asc(shoppingCatalogTable.name)],
+    orderBy: [desc(shoppingCatalogTable.timesPurchased), desc(shoppingCatalogTable.timesAdded), asc(shoppingCatalogTable.name)],
   });
+
+  // Recompute median purchase intervals across purchase logs so cadence is always
+  // based on median inter-trip gaps (resistant to outliers and stale EMA values).
+  const medianByCatalogId: Record<number, number> = {};
+  try {
+    const allLogs = await sqlAll(`
+      SELECT catalog_id, purchased_at
+      FROM shopping_purchase_log
+      ORDER BY catalog_id ASC, purchased_at ASC
+    `) as Array<{ catalog_id: number; purchased_at: string }>;
+    const grouped: Record<number, string[]> = {};
+    for (const row of allLogs) {
+      const cid = Number(row.catalog_id);
+      if (!grouped[cid]) grouped[cid] = [];
+      grouped[cid].push(row.purchased_at);
+    }
+    for (const [cidStr, dates] of Object.entries(grouped)) {
+      const med = computeMedianIntervalFromDates(dates);
+      if (med !== null) medianByCatalogId[Number(cidStr)] = med;
+    }
+  } catch {
+    // Non-blocking fallback to stored avg_interval_days
+  }
 
   const nowMs = Date.now();
 
-  // Frequently added / popular staples
-  // Items added or bought multiple times that are NOT already active on the list
+  const resolveAvgDays = (c: any): number => {
+    const med = medianByCatalogId[Number(c.id)];
+    if (med && med > 0) return med;
+    if (c.avg_interval_days && c.avg_interval_days > 0) return Number(c.avg_interval_days);
+    return (c.times_purchased || 0) >= 4 ? 7 : 14;
+  };
+
+  // Popular items: proven repeat purchases (times_purchased >= 2) not currently in the active list
   const frequentlyAdded = catalog
-    .filter((c) => {
-      if (activeNorms.has(c.normalized_key)) return false;
-      const score = (c.times_purchased || 0) * 2 + (c.times_added || 0);
-      return score >= 2;
-    })
+    .filter((c) => !activeNorms.has(c.normalized_key) && (c.times_purchased || 0) >= 2)
+    .map((c) => ({
+      ...c,
+      avg_interval_days: medianByCatalogId[Number(c.id)] ?? c.avg_interval_days,
+      is_staple: Boolean(c.is_staple),
+      is_active: false,
+    }))
     .sort((a, b) => {
-      const scoreB = (b.times_purchased || 0) * 2 + (b.times_added || 0);
-      const scoreA = (a.times_purchased || 0) * 2 + (a.times_added || 0);
-      if (scoreB !== scoreA) return scoreB - scoreA;
+      const diffPurchased = (b.times_purchased || 0) - (a.times_purchased || 0);
+      if (diffPurchased !== 0) return diffPurchased;
       return a.name.localeCompare(b.name);
     })
     .slice(0, 100);
 
-  // Suggested restock: items whose purchase cycle is >= 80% due
+  // Suggested restock: standard pantry replenishment prediction model.
+  // Requires >= 2 purchases with a purchase date (or staple fallback), median cadence,
+  // bounded due window (0.8x to 3.0x; staples bypass the upper churn cutoff), and
+  // proximity-to-window x repeat-frequency scoring.
   const suggested = catalog
     .map((c) => {
       if (activeNorms.has(c.normalized_key)) return null;
-      const avgDays = c.avg_interval_days || (c.times_purchased >= 3 ? 7 : c.times_added >= 3 ? 7 : 14);
-      const lastRef = c.last_purchased_at || c.last_added_at;
-      let daysSince = 0;
-      if (lastRef) {
-        daysSince = Math.max(0, Math.round((nowMs - new Date(lastRef).getTime()) / (1000 * 86400)));
+      const timesPurchased = c.times_purchased || 0;
+      const isStaple = Boolean(c.is_staple);
+      const hasRepeatHistory = timesPurchased >= 2 && Boolean(c.last_purchased_at);
+      if (!hasRepeatHistory && !isStaple) return null;
+
+      const avgDays = resolveAvgDays(c);
+      let daysSince: number | null = null;
+      let cycleRatio = 1.0;
+
+      if (c.last_purchased_at) {
+        daysSince = Math.max(0, Math.round((nowMs - new Date(c.last_purchased_at).getTime()) / (1000 * 86400)));
+        cycleRatio = avgDays > 0 ? daysSince / avgDays : 0;
       }
-      const cycleRatio = avgDays > 0 ? (daysSince / avgDays) : 0;
-      const isDue = lastRef ? (cycleRatio >= 0.8) : ((c.times_added || 0) >= 2);
-      if (!isDue) return null;
+
+      if (cycleRatio < 0.8) return null;
+      if (!isStaple && cycleRatio > 3.0) return null;
 
       const cyclePct = Math.round(cycleRatio * 100);
-      let reason: string;
-      if (c.last_purchased_at) {
-        reason = `Last bought ${daysSince}d ago (usually every ~${Math.round(avgDays)}d — ${cyclePct}% of cycle)`;
-      } else if (c.last_added_at) {
-        reason = `Added ${c.times_added}× previously (${daysSince}d ago)`;
-      } else {
-        reason = `Added ${c.times_added}× previously`;
-      }
+      const urgencyScore =
+        cycleRatio <= 1.5
+          ? cycleRatio
+          : isStaple
+            ? Math.max(0.85, 1.5 - (cycleRatio - 1.5) * 0.25)
+            : Math.max(0.5, 1.5 - (cycleRatio - 1.5) * 0.4);
+      const frequencyWeight = 1 + Math.min(2.0, Math.log2(Math.max(1, timesPurchased)) * 0.6);
+      const stapleBoost = isStaple ? 1.25 : 1.0;
+      const restockScore = urgencyScore * frequencyWeight * stapleBoost;
+
+      const reason =
+        daysSince !== null
+          ? `Last bought ${daysSince}d ago (every ~${Math.round(avgDays)}d — ${cyclePct}% of cycle)`
+          : 'Pantry staple ready to restock';
 
       return {
         ...c,
+        is_staple: isStaple,
+        is_active: false,
         days_since_last: daysSince,
         avg_interval_days: avgDays,
         cycle_percent: cyclePct,
-        cycle_ratio: cycleRatio,
+        cycle_ratio: Number(cycleRatio.toFixed(2)),
+        restock_score: Number(restockScore.toFixed(2)),
         reason,
       };
     })
     .filter(Boolean)
-    .sort((a: any, b: any) => (b.cycle_ratio || 0) - (a.cycle_ratio || 0))
+    .sort((a: any, b: any) => {
+      const scoreDiff = (b.restock_score || 0) - (a.restock_score || 0);
+      if (Math.abs(scoreDiff) > 0.001) return scoreDiff;
+      const pDiff = (b.times_purchased || 0) - (a.times_purchased || 0);
+      if (pDiff !== 0) return pDiff;
+      return a.name.localeCompare(b.name);
+    })
     .slice(0, 100);
 
-  // Full catalog decorated with status metadata for ManageCatalogModal
+  // Full catalog decorated with status metadata for the Catalog tab
   const decoratedCatalog = catalog.map((c) => {
     const isActive = activeNorms.has(c.normalized_key);
-    const avgDays = c.avg_interval_days || (c.times_purchased >= 3 ? 7 : c.times_added >= 3 ? 7 : 14);
-    const lastRef = c.last_purchased_at || c.last_added_at;
-    let daysSince: number | null = null;
-    let cycleRatio = 0;
-    if (lastRef) {
-      daysSince = Math.max(0, Math.round((nowMs - new Date(lastRef).getTime()) / (1000 * 86400)));
-      cycleRatio = avgDays > 0 ? daysSince / avgDays : 0;
-    }
-    const isDue = !isActive && (lastRef ? cycleRatio >= 0.8 : (c.times_added || 0) >= 2);
     const isStaple = Boolean(c.is_staple);
-    const cyclePct = lastRef && avgDays > 0 ? Math.round(cycleRatio * 100) : null;
+    const avgDays = resolveAvgDays(c);
+    const effectiveAvg = medianByCatalogId[Number(c.id)] ?? c.avg_interval_days;
+    const daysSince = c.last_purchased_at
+      ? Math.max(0, Math.round((nowMs - new Date(c.last_purchased_at).getTime()) / (1000 * 86400)))
+      : null;
+    const cycleRatio = daysSince !== null && avgDays > 0 ? daysSince / avgDays : (isStaple ? 1.0 : 0);
+    const hasRepeatHistory = (c.times_purchased || 0) >= 2 && Boolean(c.last_purchased_at);
+    const isDue =
+      !isActive &&
+      (hasRepeatHistory || isStaple) &&
+      cycleRatio >= 0.8 &&
+      (isStaple || cycleRatio <= 3.0);
+    const cyclePct = daysSince !== null && avgDays > 0 ? Math.round(cycleRatio * 100) : null;
 
     return {
       ...c,
+      avg_interval_days: effectiveAvg,
       is_active: isActive,
       is_due: isDue,
       is_staple: isStaple,
@@ -814,13 +880,42 @@ export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: 
     };
   });
 
-  const recentlyPurchased = await sqlAll(`
-      SELECT l.id, l.purchased_at, l.store, l.qty, c.name, c.normalized_key, c.default_store
-      FROM shopping_purchase_log l
-      JOIN shopping_catalog c ON c.id = l.catalog_id
-      ORDER BY l.purchased_at DESC, l.id DESC
+  // History tab: one row per catalog item (its most recent purchase), sorted newest first
+  const recentRows = await sqlAll(`
+      SELECT * FROM (
+        SELECT DISTINCT ON (c.id)
+          l.id,
+          l.catalog_id,
+          l.purchased_at,
+          l.store,
+          l.qty,
+          c.name,
+          c.normalized_key,
+          c.default_store,
+          c.times_added,
+          c.times_purchased,
+          c.avg_interval_days,
+          c.is_staple,
+          c.last_purchased_at,
+          c.last_added_at
+        FROM shopping_purchase_log l
+        JOIN shopping_catalog c ON c.id = l.catalog_id
+        WHERE c.deleted = false
+        ORDER BY c.id, l.purchased_at DESC, l.id DESC
+      ) latest
+      ORDER BY latest.purchased_at DESC, latest.id DESC
       LIMIT 120
     `) as Array<any>;
+
+  const recentlyPurchased = recentRows.map((row) => ({
+    ...row,
+    avg_interval_days: medianByCatalogId[Number(row.catalog_id)] ?? row.avg_interval_days,
+    is_staple: Boolean(row.is_staple),
+    is_active: activeNorms.has(row.normalized_key),
+    days_since_last: row.purchased_at
+      ? Math.max(0, Math.round((nowMs - new Date(row.purchased_at).getTime()) / (1000 * 86400)))
+      : null,
+  }));
 
   return {
     catalog: decoratedCatalog,

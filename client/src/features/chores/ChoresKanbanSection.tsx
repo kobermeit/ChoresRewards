@@ -24,6 +24,7 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
   const {
     data,
     refresh,
+    lastFetchedAt,
     playSound,
     showToast,
     formatRewardValue,
@@ -195,6 +196,17 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
       setIsLoadingPast(false);
     }
   }, [selectedDate, isToday, todayDateStr]);
+
+  // Invalidate cached past-day chores whenever bootstrap refreshes (e.g. after ChoreModal save/delete)
+  const prevFetchedAtRef = useRef(lastFetchedAt);
+  useEffect(() => {
+    if (!lastFetchedAt || prevFetchedAtRef.current === lastFetchedAt) return;
+    prevFetchedAtRef.current = lastFetchedAt;
+    setPastChoresCache({});
+    if (!isToday) {
+      loadPastChores(selectedDate, true);
+    }
+  }, [lastFetchedAt, isToday, selectedDate]);
 
   const isDateCached = isToday || Boolean(pastChoresCache[selectedDate]);
   const effectiveDate = isDateCached ? selectedDate : displayedDate;
@@ -946,7 +958,7 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
 
       {/* Tap a chore card → read-only detail modal (kids/family) */}
       <ChoreDetailModal
-        chore={detailChore}
+        chore={detailChore ? (activeChores.find((c) => c.id === detailChore.id) || detailChore) : null}
         person={
           detailChore
             ? family.find(

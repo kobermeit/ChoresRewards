@@ -1,21 +1,24 @@
 import React, { useState, useEffect } from 'react';
+import { useApp } from '../../context/AppContext';
 import { useNavigation } from '../../hooks/useSettings';
 import { apiGet } from '../../api';
 import { Button, Select, WipBanner } from '../../components/ui';
 
 export const ActivityLogView: React.FC = () => {
-  const { navigate: setActiveView } = useNavigation();
+  const { lastFetchedAt } = useApp();
+  const { activeView, navigate: setActiveView } = useNavigation();
   const [logs, setLogs] = useState<any[]>([]);
   const [filterType, setFilterType] = useState('');
 
   useEffect(() => {
+    if (activeView !== 'activity_log') return;
     const q = filterType ? `activity_log?type=${encodeURIComponent(filterType)}` : 'activity_log';
     apiGet<any>(q)
       .then((res) => {
         if (res?.logs) setLogs(res.logs);
       })
       .catch(() => {});
-  }, [filterType]);
+  }, [filterType, lastFetchedAt, activeView]);
 
   return (
     <div style={{ padding: '20px 0' }}>

@@ -187,6 +187,7 @@ export async function apiGet<T = any>(endpoint: string, timeoutMs = 2000): Promi
     const res = await fetch(resolveApiUrl(endpoint), {
       method: 'GET',
       credentials: 'include',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
       signal: getFetchSignal(timeoutMs),
     });

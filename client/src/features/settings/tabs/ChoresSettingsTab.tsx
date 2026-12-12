@@ -10,7 +10,7 @@ const daysToText = scheduleLabel;
 
 
 export const ChoresSettingsTab: React.FC = () => {
-  const { data, refresh, showToast, confirm, openEditChoreModal } = useApp();
+  const { data, refresh, showToast, confirm, openEditChoreModal, lastFetchedAt } = useApp();
   // The bootstrap payload only carries chores scheduled for today, so the catalog
   // loads every chore (?all=1) and filters by member on the client.
   const [allChores, setAllChores] = useState<any[] | null>(null);
@@ -31,7 +31,7 @@ export const ChoresSettingsTab: React.FC = () => {
 
   useEffect(() => {
     loadAllChores();
-  }, [loadAllChores]);
+  }, [loadAllChores, lastFetchedAt]);
 
   const source: any[] = allChores || data?.chores || [];
   const family: any[] = data?.family || [];

@@ -1,4 +1,4 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useRef } from 'react';
 
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   inputSize?: 'sm' | 'md';
@@ -54,6 +54,130 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
 );
 
 Input.displayName = 'Input';
+
+export interface SearchInputProps extends InputProps {
+  /** Called when the suffix clear (X) button is clicked */
+  onClear?: () => void;
+  /** Optional callback triggered when clearing (or changing) search text */
+  onSearch?: (value: string) => void;
+  /** Render the leading magnifying glass icon inside the input (default true) */
+  showSearchIcon?: boolean;
+  /** Optional wrapper style */
+  containerStyle?: React.CSSProperties;
+}
+
+/**
+ * Shared search field with a built-in prefix search icon and a suffix clear (X)
+ * button inside reserved horizontal padding so typed text never overlaps either icon.
+ */
+export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
+  (
+    {
+      inputSize = 'md',
+      label,
+      error,
+      helperText,
+      onClear,
+      onSearch,
+      showSearchIcon = true,
+      containerStyle,
+      className = '',
+      id,
+      style,
+      value,
+      onChange,
+      ...props
+    },
+    ref
+  ) => {
+    const localRef = useRef<HTMLInputElement | null>(null);
+    const inputId = id || (label ? label.toLowerCase().replace(/\s+/g, '-') : undefined);
+    const hasValue = String(value ?? '').length > 0;
+
+    const setMergedRef = (el: HTMLInputElement | null) => {
+      localRef.current = el;
+      if (typeof ref === 'function') ref(el);
+      else if (ref) (ref as React.MutableRefObject<HTMLInputElement | null>).current = el;
+    };
+
+    const handleClear = () => {
+      if (onClear) {
+        onClear();
+      } else if (onChange) {
+        const synthetic = {
+          target: { value: '' },
+          currentTarget: { value: '' },
+        } as React.ChangeEvent<HTMLInputElement>;
+        onChange(synthetic);
+      }
+      onSearch?.('');
+      localRef.current?.focus();
+    };
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: '100%', ...containerStyle }}>
+        {label && (
+          <label
+            htmlFor={inputId}
+            style={{
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: 'var(--color-text-primary)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 6,
+            }}
+          >
+            {label}
+          </label>
+        )}
+        <div className="cr-search-input-wrap">
+          {showSearchIcon && <i className="fas fa-magnifying-glass cr-search-prefix-icon" aria-hidden="true" />}
+          <input
+            ref={setMergedRef}
+            id={inputId}
+            type="text"
+            value={value}
+            onChange={(e) => {
+              onChange?.(e);
+              onSearch?.(e.target.value);
+            }}
+            className={`cr-input ${inputSize === 'sm' ? 'cr-input-sm' : ''} cr-search-input ${showSearchIcon ? 'cr-search-input--with-icon' : ''} ${className}`.trim()}
+            style={{
+              borderColor: error ? 'var(--color-danger-border)' : undefined,
+              ...style,
+            }}
+            {...props}
+          />
+          {hasValue && (
+            <button
+              type="button"
+              className="cr-search-clear-btn"
+              onClick={handleClear}
+              onMouseDown={(e) => e.preventDefault()}
+              aria-label="Clear search"
+              title="Clear search"
+            >
+              <i className="fas fa-xmark" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {error && (
+          <span style={{ fontSize: '0.78rem', color: 'var(--color-danger-border)', fontWeight: 600 }}>
+            {error}
+          </span>
+        )}
+        {!error && helperText && (
+          <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)' }}>
+            {helperText}
+          </span>
+        )}
+      </div>
+    );
+  }
+);
+
+SearchInput.displayName = 'SearchInput';
 
 export interface SelectOption {
   value: string | number;

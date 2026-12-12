@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Modal } from './common/Modal';
 import { Button } from './ui';
 import { Person } from '../types';
+import { useApp } from '../context/AppContext';
 import { apiGet, resolveAvatarUrl } from '../api';
 
 export interface PointsHistoryModalProps {
@@ -17,6 +18,7 @@ export const PointsHistoryModal: React.FC<PointsHistoryModalProps> = ({
   person,
   isCash = false,
 }) => {
+  const { lastFetchedAt } = useApp();
   const [logs, setLogs] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +32,7 @@ export const PointsHistoryModal: React.FC<PointsHistoryModalProps> = ({
       })
       .catch(() => setLogs([]))
       .finally(() => setLoading(false));
-  }, [open, person]);
+  }, [open, person, lastFetchedAt]);
 
   if (!person) return null;
 
