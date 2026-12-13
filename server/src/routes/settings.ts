@@ -372,7 +372,21 @@ async function handleSettingsPost(req: Request, res: Response) {
 }
 
 settingsRouter.post('/settings', formParser.none(), requireAdult, handleSettingsPost);
-settingsRouter.post('/api/settings', formParser.none(), requireAdult, handleSettingsPost);
+settingsRouter.post(['/api/settings', '/api/save_settings'], formParser.none(), requireAdult, handleSettingsPost);
+
+settingsRouter.post('/api/clear_pin', requireAdult, (_req: Request, res: Response) => {
+  AppSetting.set('master_pin', '');
+  logActivity('settings_updated', 'Master PIN removed');
+  res.json({ success: true });
+});
+
+settingsRouter.post('/api/save_quiz_settings', requireAdult, (req: Request, res: Response) => {
+  const raw = req.body?.quiz_questions_enabled;
+  const enabled = raw === true || raw === 'true' || raw === 'on' || raw === '1';
+  AppSetting.set('quiz_questions_enabled', enabled ? 'true' : 'false');
+  logActivity('settings_updated', `Daily brain quiz ${enabled ? 'enabled' : 'disabled'}`);
+  res.json({ success: true, quiz_questions_enabled: enabled });
+});
 
 settingsRouter.post('/api/save_timezone', (req: Request, res: Response) => {
   const tzVal = String(req.body?.timezone || 'Australia/Brisbane').trim();
@@ -539,15 +553,16 @@ settingsRouter.get('/api/sounds', (_req: Request, res: Response) => {
 });
 
 settingsRouter.post(
-  '/api/sounds/upload',
+  ['/api/sounds/upload', '/api/upload_sound'],
   requireAdult,
   soundUpload.fields([
     { name: 'sound_file', maxCount: 1 },
     { name: 'file', maxCount: 1 },
+    { name: 'sound', maxCount: 1 },
   ]),
   (req: Request, res: Response) => {
     const files = req.files as Record<string, Express.Multer.File[]> | undefined;
-    const uploaded = files?.sound_file?.[0] || files?.file?.[0];
+    const uploaded = files?.sound_file?.[0] || files?.file?.[0] || files?.sound?.[0];
     if (!uploaded) {
       res.status(400).json({ success: false, error: 'No sound file uploaded' });
       return;
@@ -565,7 +580,7 @@ settingsRouter.post(
   }
 );
 
-settingsRouter.post('/api/sounds/delete', requireAdult, (req: Request, res: Response) => {
+settingsRouter.post(['/api/sounds/delete', '/api/delete_sound'], requireAdult, (req: Request, res: Response) => {
   const rawName = String(req.body?.filename || '').trim();
   const base = path.basename(rawName);
   if (!base || !SOUND_EXTENSIONS.includes(path.extname(base).toLowerCase())) {
@@ -651,44 +666,74 @@ settingsRouter.post('/settings/extras', formParser.none(), requireAdult, (req: R
   }
 });
 
-settingsRouter.post('/settings/screensaver', formParser.none(), requireAdult, (req: Request, res: Response) => {
-  const data = req.body || {};
-  const boolFlag = (v: any) => v === true || v === 'true' || v === 'on' || v === '1';
-  AppSetting.set('screensaver_enabled', boolFlag(data.screensaver_enabled) ? 'true' : 'false');
-  if (data.screensaver_idle_timeout !== undefined) {
-    AppSetting.set('screensaver_idle_timeout', String(Math.max(15, Number(data.screensaver_idle_timeout) || 180)));
+settingsRouter.post(
+  ['/settings/screensaver', '/api/screensaver/config'],
+  formParser.none(),
+  requireAdult,
+  (req: Request, res: Response) => {
+    const data = req.body || {};
+    const boolFlag = (v: any) => v === true || v === 'true' || v === 'on' || v === '1';
+    const rawEnabled = 'screensaver_enabled' in data ? data.screensaver_enabled : data.enabled;
+    if (rawEnabled !== undefined) {
+      AppSetting.set('screensaver_enabled', boolFlag(rawEnabled) ? 'true' : 'false');
+    }
+
+    if (data.idle_minutes !== undefined) {
+      const mins = Math.max(1, Number(data.idle_minutes) || 5);
+      AppSetting.set('screensaver_idle_timeout', String(mins * 60));
+    } else if (data.screensaver_idle_timeout !== undefined || data.idle_timeout !== undefined) {
+      const secs = Math.max(15, Number(data.screensaver_idle_timeout ?? data.idle_timeout) || 180);
+      AppSetting.set('screensaver_idle_timeout', String(secs));
+    }
+
+    const rawSlide = data.slide_seconds ?? data.slide_duration ?? data.screensaver_slide_duration;
+    if (rawSlide !== undefined) {
+      AppSetting.set('screensaver_slide_duration', String(Math.max(3, Number(rawSlide) || 15)));
+    }
+    if (data.screensaver_transition !== undefined) {
+      AppSetting.set('screensaver_transition', String(data.screensaver_transition));
+    }
+    if (data.screensaver_order !== undefined) {
+      AppSetting.set('screensaver_order', String(data.screensaver_order));
+    }
+    if ('screensaver_overlay_clock' in data) {
+      AppSetting.set('screensaver_overlay_clock', boolFlag(data.screensaver_overlay_clock) ? 'true' : 'false');
+    }
+    if ('screensaver_overlay_chores' in data) {
+      AppSetting.set('screensaver_overlay_chores', boolFlag(data.screensaver_overlay_chores) ? 'true' : 'false');
+    }
+    logActivity('settings_updated', 'Screensaver settings updated');
+    res.json({ success: true });
   }
-  if (data.screensaver_slide_duration !== undefined) {
-    AppSetting.set('screensaver_slide_duration', String(Math.max(3, Number(data.screensaver_slide_duration) || 8)));
-  }
-  if (data.screensaver_transition !== undefined) {
-    AppSetting.set('screensaver_transition', String(data.screensaver_transition));
-  }
-  if (data.screensaver_order !== undefined) {
-    AppSetting.set('screensaver_order', String(data.screensaver_order));
-  }
-  AppSetting.set('screensaver_overlay_clock', boolFlag(data.screensaver_overlay_clock) ? 'true' : 'false');
-  AppSetting.set('screensaver_overlay_chores', boolFlag(data.screensaver_overlay_chores) ? 'true' : 'false');
-  logActivity('settings_updated', 'Screensaver settings updated');
-  res.json({ success: true });
-});
+);
 
 settingsRouter.get('/api/screensaver/config', (_req: Request, res: Response) => {
   const photos = syncScreensaverPhotos();
+  const idleTimeout = Number(AppSetting.get('screensaver_idle_timeout', '300') || 300);
+  const slideDuration = Number(AppSetting.get('screensaver_slide_duration', '15') || 15);
+  const mediaItems = photos.map((p) => {
+    const ext = path.extname(p.filename).toLowerCase();
+    const isVideo = ['.mp4', '.webm', '.mov'].includes(ext);
+    return {
+      filename: p.filename,
+      url: `/static/uploads/screensaver/${encodeURIComponent(p.filename)}?v=${p.uploaded_at || 1}`,
+      type: isVideo ? 'video' : 'image',
+    };
+  });
   res.json({
     success: true,
     enabled: (AppSetting.get('screensaver_enabled', 'false') || 'false').toLowerCase() === 'true',
-    idle_timeout: Number(AppSetting.get('screensaver_idle_timeout', '180') || 180),
-    slide_duration: Number(AppSetting.get('screensaver_slide_duration', '8') || 8),
+    idle_timeout: idleTimeout,
+    idle_minutes: Math.max(1, Math.round(idleTimeout / 60)),
+    slide_duration: slideDuration,
+    slide_seconds: slideDuration,
     transition: AppSetting.get('screensaver_transition', 'kenburns') || 'kenburns',
     order: AppSetting.get('screensaver_order', 'shuffle') || 'shuffle',
     overlay_clock: (AppSetting.get('screensaver_overlay_clock', 'true') || 'true').toLowerCase() === 'true',
     overlay_chores: (AppSetting.get('screensaver_overlay_chores', 'false') || 'false').toLowerCase() === 'true',
     photos: screensaverPhotoUrls(photos),
-    photo_items: photos.map((p) => ({
-      filename: p.filename,
-      url: `/static/uploads/screensaver/${encodeURIComponent(p.filename)}?v=${p.uploaded_at || 1}`,
-    })),
+    photo_items: mediaItems.map(({ filename, url }) => ({ filename, url })),
+    media: mediaItems,
   });
 });
 
@@ -753,7 +798,7 @@ settingsRouter.post(
   }
 );
 
-settingsRouter.post('/api/screensaver/delete', requireAdult, (req: Request, res: Response) => {
+settingsRouter.post(['/api/screensaver/delete', '/api/screensaver/delete_media'], requireAdult, (req: Request, res: Response) => {
   const filename = path.basename(String(req.body?.filename || '').trim());
   if (!filename) {
     res.status(400).json({ success: false, error: 'filename required' });

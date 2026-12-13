@@ -4267,6 +4267,11 @@ body.dash-layout-dragging {
         @media (min-width: 600px) and (max-width: 1024px) {
             .dashboard-card-notes { height: auto; min-height: 0; }
         }
+        @media (min-width: 720px) {
+            .dashboard-tiles-grid .dashboard-card-calendar {
+                grid-row: span 2;
+            }
+        }
     
 
 /* Reward Progress Bar Styles - Modern Clean Design */

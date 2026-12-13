@@ -69,14 +69,16 @@ peopleRouter.post('/add_person', async (req: Request, res: Response) => {
       return;
     }
 
+    const cleanColor = String(data.color || '#ffffff');
     const addedPeople: any[] = [];
     for (const name of names) {
       const existing = await findOne(personTable, { where: eq(personTable.name, name) });
       if (existing) continue;
       const [newPerson] = await getDb()
         .insert(personTable)
-        .values({ name, points: 0, bonusPoints: 0, avatar: 'default_avatar.png', color: '#ffffff', order: 0 })
+        .values({ name, points: 0, bonusPoints: 0, avatar: 'default_avatar.png', color: cleanColor, order: 0 })
         .returning();
+      await getDb().insert(personStreak).values({ personId: newPerson.id, currentStreak: 0, longestStreak: 0 }).onConflictDoNothing();
       logActivity('family_member_added', `Family member '${name}' was added`, name);
       addedPeople.push({
         id: newPerson.id,
@@ -87,7 +89,7 @@ peopleRouter.post('/add_person', async (req: Request, res: Response) => {
       });
     }
 
-    res.json({ success: true, people: addedPeople });
+    res.json({ success: true, people: addedPeople, person: addedPeople[0] || null });
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message });
   }
@@ -121,6 +123,54 @@ peopleRouter.post('/delete_person', async (req: Request, res: Response) => {
   } catch (err: any) {
     res.status(400).json({ success: false, error: err?.message });
   }
+});
+
+peopleRouter.post(['/api/save_person_age', '/save_person_age'], requireAdult, async (req: Request, res: Response) => {
+  const { person_id, age } = req.body || {};
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
+  if (!person) {
+    res.status(404).json({ success: false, error: 'Person not found' });
+    return;
+  }
+  const parsed = age === '' || age === null || age === undefined ? null : parseInt(String(age), 10);
+  const nextAge = parsed !== null && !Number.isNaN(parsed) ? parsed : null;
+  await getDb().update(personTable).set({ age: nextAge }).where(eq(personTable.id, person.id));
+  res.json({ success: true, age: nextAge });
+});
+
+peopleRouter.post(['/api/save_person_pin', '/save_person_pin'], requireAdult, async (req: Request, res: Response) => {
+  const { person_id, is_admin, pin } = req.body || {};
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
+  if (!person) {
+    res.status(404).json({ success: false, error: 'Person not found' });
+    return;
+  }
+  const updates: Record<string, any> = {};
+  if (is_admin !== undefined) {
+    updates.isAdmin = Boolean(is_admin);
+    updates.role = Boolean(is_admin) ? 'parent' : 'child';
+  }
+  if (pin !== undefined && String(pin).trim()) {
+    updates.pin = hashPin(String(pin).trim());
+  }
+  if (Object.keys(updates).length > 0) {
+    await getDb().update(personTable).set(updates).where(eq(personTable.id, person.id));
+  }
+  res.json({ success: true });
+});
+
+peopleRouter.post(['/api/update_points', '/update_points'], requireAdult, async (req: Request, res: Response) => {
+  const { person_id, delta } = req.body || {};
+  const person = await findOne(personTable, { where: eq(personTable.id, Number(person_id)) });
+  if (!person) {
+    res.status(404).json({ success: false, error: 'Person not found' });
+    return;
+  }
+  const adj = Number(delta || 0);
+  const nextPoints = Math.max(0, roundPoints(Number(person.points || 0) + adj));
+  await getDb().update(personTable).set({ points: nextPoints }).where(eq(personTable.id, person.id));
+  logActivity('points_adjusted', `Points adjusted (${adj >= 0 ? `+${adj}` : adj}) for ${person.name} (new balance: ${nextPoints})`, person.name);
+  res.json({ success: true, new_points: nextPoints });
 });
 
 peopleRouter.post('/api/save_person', async (req: Request, res: Response) => {

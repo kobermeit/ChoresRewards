@@ -34,6 +34,7 @@ export const ScreensaverSettingsTab: React.FC<{ onUpdated?: () => void }> = ({ o
         idle_minutes: parseInt(ssIdleMinutes, 10) || 5,
         slide_seconds: parseInt(ssSlideSeconds, 10) || 15,
       });
+      await loadScreensaver();
       showToast('Saved screensaver settings');
       onUpdated?.();
     } catch (err: any) {

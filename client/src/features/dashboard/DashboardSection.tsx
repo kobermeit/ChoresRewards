@@ -136,13 +136,11 @@ export const DashboardSection: React.FC = () => {
     const weekEndDate = new Date(baseDate);
     weekEndDate.setDate(weekEndDate.getDate() + 6);
     const weekEndIso = `${weekEndDate.getFullYear()}-${String(weekEndDate.getMonth() + 1).padStart(2, '0')}-${String(weekEndDate.getDate()).padStart(2, '0')}`;
-    return events
-      .filter((e) => {
-        const start = e.start_date_iso || '';
-        const end = e.end_date_iso || start;
-        return start <= weekEndIso && end >= todayIso;
-      })
-      .slice(0, 6);
+    return events.filter((e) => {
+      const start = e.start_date_iso || '';
+      const end = e.end_date_iso || start;
+      return start <= weekEndIso && end >= todayIso;
+    });
   }, [data?.google_calendar, data?.calendar_events, data?.current_date, dateFilter]);
 
   // Shopping preview - synchronize with ShoppingListSection (only count active general items + ingredients for active planned meals)
@@ -286,16 +284,16 @@ export const DashboardSection: React.FC = () => {
           onOpenModal={() => setVisualTimerOpen(true)}
         />
 
-        <PlannedMealsWidget
-          dateFilter={dateFilter}
-          meals={targetMealCards}
-          onOpenPlanner={() => navigate('meals')}
-        />
-
         <CalendarEventsWidget
           dateFilter={dateFilter}
           events={filteredEvents}
           onOpenCalendar={() => navigate('calendar')}
+        />
+
+        <PlannedMealsWidget
+          dateFilter={dateFilter}
+          meals={targetMealCards}
+          onOpenPlanner={() => navigate('meals')}
         />
 
         <ShoppingPreviewWidget
