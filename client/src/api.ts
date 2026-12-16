@@ -206,7 +206,7 @@ export async function apiGet<T = any>(
     const res = await fetch(resolveApiUrl(endpoint), {
       method: 'GET',
       credentials: 'include',
-      cache: 'no-store',
+      cache: 'no-cache',
       headers: { Accept: 'application/json' },
       signal: getFetchSignal(timeoutMs),
     });

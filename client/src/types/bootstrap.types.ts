@@ -38,7 +38,8 @@ export interface BootstrapData {
   badge_definitions: BadgeItem[];
   extra_chores: ExtraChore[];
   quiz_questions_enabled: boolean;
-  quiz_questions: any[];
+  quiz_questions?: any[];
+  quiz_questions_count?: number;
   meal_planner: {
     week_start: string;
     week_days: MealDayInfo[];

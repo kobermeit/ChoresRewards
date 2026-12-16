@@ -1,4 +1,5 @@
 import express, { Request, Response, NextFunction } from 'express';
+import compression from 'compression';
 import session from 'express-session';
 import cors from 'cors';
 import path from 'path';
@@ -27,6 +28,7 @@ import { createSessionStore } from './services/sessionStore';
 
 const app = express();
 app.set('trust proxy', 1);
+app.use(compression());
 
 app.use(
   cors({

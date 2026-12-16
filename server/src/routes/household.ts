@@ -714,54 +714,55 @@ export async function recordCatalogPurchase(rawName: string, store = 'aldi', qty
 export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: string }>) {
   const activeNorms = new Set(activeGeneralItems.map((g) => normalizeShoppingKey(g.name)));
 
-  // Self-heal: calculate interval for any catalog items with 2+ purchases in log but no avg_interval_days
-  try {
-    const uncomputed = await sqlAll(`
-      SELECT c.id
-      FROM shopping_catalog c
-      WHERE c.deleted = false
-        AND c.avg_interval_days IS NULL
-        AND (
-          SELECT COUNT(*) FROM shopping_purchase_log l WHERE l.catalog_id = c.id
-        ) >= 2
-      LIMIT 25
-    `) as Array<{ id: number }>;
-
-    for (const u of uncomputed) {
-      const interval = await calculateCatalogInterval(u.id);
-      if (interval !== null) {
-        await sqlRun('UPDATE shopping_catalog SET avg_interval_days = ? WHERE id = ?', [interval, u.id]);
-      }
-    }
-  } catch {
-    // Non-blocking self-healing
-  }
-
-  const catalog = await findMany(shoppingCatalogTable, {
-    orderBy: [desc(shoppingCatalogTable.timesPurchased), desc(shoppingCatalogTable.timesAdded), asc(shoppingCatalogTable.name)],
-  });
+  // Fetch catalog, purchase timestamps (for live median cadence), and grouped recent history in parallel
+  const [catalog, allLogs, recentRows] = await Promise.all([
+    findMany(shoppingCatalogTable, {
+      orderBy: [desc(shoppingCatalogTable.timesPurchased), desc(shoppingCatalogTable.timesAdded), asc(shoppingCatalogTable.name)],
+    }),
+    sqlAll(`
+      SELECT catalog_id, purchased_at
+      FROM shopping_purchase_log
+      ORDER BY catalog_id ASC, purchased_at ASC
+    `).catch(() => []) as Promise<Array<{ catalog_id: number; purchased_at: string }>>,
+    sqlAll(`
+      SELECT * FROM (
+        SELECT DISTINCT ON (c.id)
+          l.id,
+          l.catalog_id,
+          l.purchased_at,
+          l.store,
+          l.qty,
+          c.name,
+          c.normalized_key,
+          c.default_store,
+          c.times_added,
+          c.times_purchased,
+          c.avg_interval_days,
+          c.is_staple,
+          c.last_purchased_at,
+          c.last_added_at
+        FROM shopping_purchase_log l
+        JOIN shopping_catalog c ON c.id = l.catalog_id
+        WHERE c.deleted = false
+        ORDER BY c.id, l.purchased_at DESC, l.id DESC
+      ) latest
+      ORDER BY latest.purchased_at DESC, latest.id DESC
+      LIMIT 120
+    `) as Promise<Array<any>>,
+  ]);
 
   // Recompute median purchase intervals across purchase logs so cadence is always
   // based on median inter-trip gaps (resistant to outliers and stale EMA values).
   const medianByCatalogId: Record<number, number> = {};
-  try {
-    const allLogs = await sqlAll(`
-      SELECT catalog_id, purchased_at
-      FROM shopping_purchase_log
-      ORDER BY catalog_id ASC, purchased_at ASC
-    `) as Array<{ catalog_id: number; purchased_at: string }>;
-    const grouped: Record<number, string[]> = {};
-    for (const row of allLogs) {
-      const cid = Number(row.catalog_id);
-      if (!grouped[cid]) grouped[cid] = [];
-      grouped[cid].push(row.purchased_at);
-    }
-    for (const [cidStr, dates] of Object.entries(grouped)) {
-      const med = computeMedianIntervalFromDates(dates);
-      if (med !== null) medianByCatalogId[Number(cidStr)] = med;
-    }
-  } catch {
-    // Non-blocking fallback to stored avg_interval_days
+  const grouped: Record<number, string[]> = {};
+  for (const row of allLogs) {
+    const cid = Number(row.catalog_id);
+    if (!grouped[cid]) grouped[cid] = [];
+    grouped[cid].push(row.purchased_at);
+  }
+  for (const [cidStr, dates] of Object.entries(grouped)) {
+    const med = computeMedianIntervalFromDates(dates);
+    if (med !== null) medianByCatalogId[Number(cidStr)] = med;
   }
 
   const nowMs = Date.now();
@@ -879,33 +880,6 @@ export async function getShoppingIntelligence(activeGeneralItems: Array<{ name: 
       cycle_percent: cyclePct,
     };
   });
-
-  // History tab: one row per catalog item (its most recent purchase), sorted newest first
-  const recentRows = await sqlAll(`
-      SELECT * FROM (
-        SELECT DISTINCT ON (c.id)
-          l.id,
-          l.catalog_id,
-          l.purchased_at,
-          l.store,
-          l.qty,
-          c.name,
-          c.normalized_key,
-          c.default_store,
-          c.times_added,
-          c.times_purchased,
-          c.avg_interval_days,
-          c.is_staple,
-          c.last_purchased_at,
-          c.last_added_at
-        FROM shopping_purchase_log l
-        JOIN shopping_catalog c ON c.id = l.catalog_id
-        WHERE c.deleted = false
-        ORDER BY c.id, l.purchased_at DESC, l.id DESC
-      ) latest
-      ORDER BY latest.purchased_at DESC, latest.id DESC
-      LIMIT 120
-    `) as Array<any>;
 
   const recentlyPurchased = recentRows.map((row) => ({
     ...row,

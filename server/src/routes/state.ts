@@ -47,24 +47,48 @@ export const stateRouter = Router();
 stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
   try {
     const familyToday = await ensureDailyReset();
-    const peopleRows = await findMany(personTable, {
-      orderBy: [asc(personTable.order), asc(personTable.id)],
-    });
-    const needsSetup = peopleRows.length === 0;
+    const shopping = getShoppingData();
 
-    const choresRows = (
-      await findMany(choreTable, {
+    // Run all independent household read queries concurrently instead of sequentially
+    const [
+      peopleRows,
+      rawChoresRows,
+      streakRows,
+      rewardsRows,
+      streaksRows,
+      badgesRows,
+      totalCompletedRows,
+      shoppingIntel,
+      recipes,
+      gcal,
+    ] = await Promise.all([
+      findMany(personTable, {
+        orderBy: [asc(personTable.order), asc(personTable.id)],
+      }),
+      findMany(choreTable, {
         where: or(eq(choreTable.isDaily, false), isNull(choreTable.dueDate), lte(choreTable.dueDate, familyToday)),
         orderBy: [asc(choreTable.dueDate), asc(choreTable.id)],
-      })
-    ).filter((c) => !c.is_daily || isDayOfWeekScheduled(familyToday, c.days_of_week));
+      }),
+      sqlAll(
+        "SELECT chore_id, for_date FROM chore_log WHERE for_date >= (CAST(? AS date) - INTERVAL '60 day') GROUP BY chore_id, for_date",
+        [familyToday]
+      ) as Promise<Array<{ chore_id: number; for_date: string }>>,
+      findMany(rewardTable, { orderBy: asc(rewardTable.id) }),
+      sqlAll('SELECT * FROM person_streak') as Promise<Array<any>>,
+      sqlAll('SELECT * FROM person_badge ORDER BY earned_at') as Promise<Array<any>>,
+      sqlAll(
+        'SELECT assigned_to_id, COUNT(id) as cnt FROM chore WHERE completed = true AND deleted = false AND assigned_to_id IS NOT NULL GROUP BY assigned_to_id'
+      ) as Promise<Array<{ assigned_to_id: number; cnt: number }>>,
+      getShoppingIntelligence(shopping.general || []),
+      getAllRecipes(),
+      getGoogleCalendarData(),
+    ]);
+
+    const needsSetup = peopleRows.length === 0;
+    const choresRows = rawChoresRows.filter((c) => !c.is_daily || isDayOfWeekScheduled(familyToday, c.days_of_week));
 
     const overdueChoreIds: number[] = [];
     // Per-chore current streak (consecutive days with a completion) — powers the 🔥 chip on the card
-    const streakRows = (await sqlAll(
-      "SELECT chore_id, for_date FROM chore_log WHERE for_date >= (CAST(? AS date) - INTERVAL '60 day') GROUP BY chore_id, for_date",
-      [familyToday]
-    )) as Array<{ chore_id: number; for_date: string }>;
     const streakDaysByChore: Record<number, Set<string>> = {};
     for (const row of streakRows) {
       const key = Number(row.chore_id);
@@ -109,7 +133,6 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       };
     });
 
-    const rewardsRows = await findMany(rewardTable, { orderBy: asc(rewardTable.id) });
     const rewards = rewardsRows.map((r) => ({
       id: r.id,
       title: r.title,
@@ -136,7 +159,6 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       familyProgress[p.name] = { completed: completedCnt, total: personChores.length };
     }
 
-    const streaksRows = await sqlAll('SELECT * FROM person_streak') as Array<any>;
     const personStreaks: Record<number, { current_streak: number; longest_streak: number; last_completed_date: string | null }> = {};
     for (const s of streaksRows) {
       personStreaks[s.person_id] = {
@@ -146,7 +168,6 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       };
     }
 
-    const badgesRows = await sqlAll('SELECT * FROM person_badge ORDER BY earned_at') as Array<any>;
     const personBadges: Record<number, Array<{ key: string; emoji: string; name: string; desc: string }>> = {};
     const personEarnedKeys: Record<string, string[]> = {};
     for (const b of badgesRows) {
@@ -164,7 +185,6 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       personEarnedKeys[pidStr].push(b.badge_key);
     }
 
-    const totalCompletedRows = await sqlAll('SELECT assigned_to_id, COUNT(id) as cnt FROM chore WHERE completed = true AND deleted = false AND assigned_to_id IS NOT NULL GROUP BY assigned_to_id') as Array<{ assigned_to_id: number; cnt: number }>;
     const personTotalCompleted: Record<string, number> = {};
     for (const row of totalCompletedRows) {
       personTotalCompleted[String(row.assigned_to_id)] = row.cnt;
@@ -242,11 +262,7 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
 
     const mealWeekDays = getWeekDaysList(weekStart);
     const { plan: mealPlan, recurring: mealRecurring } = getMealPlanForWeek(weekStart);
-    const shopping = getShoppingData();
-    const shoppingIntel = await getShoppingIntelligence(shopping.general || []);
-    const recipes = await getAllRecipes();
     const notesKanban = getNotesKanban();
-    const gcal = await getGoogleCalendarData();
     const masterPinSet = Boolean(AppSetting.get('master_pin'));
 
     res.json({
@@ -281,7 +297,7 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
       badge_definitions: Object.entries(BADGE_DEFINITIONS).map(([key, v]) => ({ key, ...v })),
       extra_chores: getExtraChores(),
       quiz_questions_enabled: (AppSetting.get('quiz_questions_enabled', 'true') || 'true').toLowerCase() === 'true',
-      quiz_questions: loadQuizQuestions(),
+      quiz_questions_count: loadQuizQuestions().length,
       meal_planner: {
         week_start: weekStart,
         week_days: mealWeekDays,
@@ -293,7 +309,6 @@ stateRouter.get('/api/bootstrap', async (req: Request, res: Response) => {
         social: getMealSocial(),
       },
       recipes: Object.values(recipes),
-      recipe_map: recipes,
       shopping: {
         ...shopping,
         stores: getShoppingStores(),
