@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
+import { useAppDispatch, useAppSelector } from '../../store';
+import {
+  clearChoreCompletionOverride,
+  pruneChoreCompletionOverrides,
+  setChoreCompletionOverride,
+} from '../../store/uiSlice';
 import { apiGet, apiPost } from '../../api';
 import { Chore, ExtraChore, Person } from '../../types';
 import { Button, IconButton, PillButton, Input, PageContainer, ResponsiveGrid, UserAvatar } from '../../components/ui';
@@ -16,11 +22,15 @@ import { ChoreDetailModal } from './components/ChoreDetailModal';
 import { WeeklyMilestoneModal } from './components/WeeklyMilestoneModal';
 import { AdjustPointsModal } from './components/AdjustPointsModal';
 
+const EMPTY_CHORE_OVERRIDES: Record<string, boolean> = {};
+
 export interface ChoresKanbanSectionProps {
   isStandalonePage?: boolean;
 }
 
 export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStandalonePage = false }) => {
+  const dispatch = useAppDispatch();
+  const choreOverrides = useAppSelector((s) => s.ui.choreCompletionOverrides || EMPTY_CHORE_OVERRIDES);
   const {
     data,
     refresh,
@@ -211,17 +221,34 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
   const isDateCached = isToday || Boolean(pastChoresCache[selectedDate]);
   const effectiveDate = isDateCached ? selectedDate : displayedDate;
 
+  // Prune optimistic chore completion overrides once server data confirms them
+  useEffect(() => {
+    const serverList = isToday ? chores : pastChoresCache[selectedDate];
+    if (serverList && serverList.length > 0) {
+      dispatch(pruneChoreCompletionOverrides({ date: effectiveDate, chores: serverList }));
+    }
+  }, [isToday, chores, pastChoresCache, selectedDate, effectiveDate, dispatch]);
+
   const activeChores: Chore[] = useMemo(() => {
+    let base: Chore[];
     if (isToday) {
       prevActiveChoresRef.current = chores;
-      return chores;
-    }
-    if (pastChoresCache[selectedDate]) {
+      base = chores;
+    } else if (pastChoresCache[selectedDate]) {
       prevActiveChoresRef.current = pastChoresCache[selectedDate];
-      return pastChoresCache[selectedDate];
+      base = pastChoresCache[selectedDate];
+    } else {
+      base = prevActiveChoresRef.current || chores;
     }
-    return prevActiveChoresRef.current || chores;
-  }, [isToday, chores, pastChoresCache, selectedDate]);
+    if (!choreOverrides || Object.keys(choreOverrides).length === 0) return base;
+    return base.map((c) => {
+      const overrideKey = `${effectiveDate}::${c.id}`;
+      if (overrideKey in choreOverrides) {
+        return { ...c, completed: choreOverrides[overrideKey] };
+      }
+      return c;
+    });
+  }, [isToday, chores, pastChoresCache, selectedDate, effectiveDate, choreOverrides]);
 
   const selectedPerson = useMemo(() => {
     if (!selectedChorePersonId) return null;
@@ -256,9 +283,12 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
   ) => {
     stopChoreTimer(chore.id);
     setFlippedChores((prev) => ({ ...prev, [chore.id]: false }));
+    const overrideKey = `${selectedDate}::${chore.id}`;
+    dispatch(setChoreCompletionOverride({ key: overrideKey, completed: true }));
     try {
       const res = await apiPost<{
         success: boolean;
+        offline?: boolean;
         earned_badges?: any[];
         all_done?: boolean;
         bonus_awarded?: number;
@@ -274,6 +304,10 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
       if (res.success) {
         playSound('chore_complete');
         fireChoreConfetti();
+
+        if (res.offline) {
+          return;
+        }
 
         if (res.bonus_awarded && res.bonus_awarded > 0) {
           playSound('celebration');
@@ -306,20 +340,30 @@ export const ChoresKanbanSection: React.FC<ChoresKanbanSectionProps> = ({ isStan
           loadPastChores(selectedDate, true);
         }
         await refresh();
+      } else {
+        dispatch(clearChoreCompletionOverride(overrideKey));
       }
     } catch (err: any) {
+      dispatch(clearChoreCompletionOverride(overrideKey));
       showToast(err?.message || 'Failed to complete chore', { type: 'error' });
     }
   };
 
   const handleUndoChore = async (choreId: number) => {
+    const overrideKey = `${selectedDate}::${choreId}`;
+    dispatch(setChoreCompletionOverride({ key: overrideKey, completed: false }));
     try {
-      await apiPost('undo_complete_chore', { chore_id: choreId, for_date: selectedDate });
+      const res = await apiPost<{ success?: boolean; offline?: boolean }>('undo_complete_chore', {
+        chore_id: choreId,
+        for_date: selectedDate,
+      });
+      if (res?.offline) return;
       if (!isToday) {
         loadPastChores(selectedDate, true);
       }
       await refresh();
     } catch (err: any) {
+      dispatch(clearChoreCompletionOverride(overrideKey));
       showToast(err?.message || 'Failed to undo chore', { type: 'error' });
     }
   };

@@ -337,7 +337,7 @@ export const AppProvider: React.FC<{
   // Session keepalive heartbeat every 4 minutes for kiosk/tablet persistence
   useEffect(() => {
     const heartbeat = setInterval(() => {
-      apiGet('keep_alive').catch(() => {});
+      apiGet('keep_alive', 10000, { background: true }).catch(() => {});
     }, 4 * 60 * 1000);
     return () => clearInterval(heartbeat);
   }, []);

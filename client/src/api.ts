@@ -135,13 +135,23 @@ export function isKnownOffline(): boolean {
   }
 }
 
-function getFetchSignal(timeoutMs = 2000): AbortSignal {
+/** Default timeout for interactive/polling requests (generous for wall tablets on WiFi). */
+const DEFAULT_TIMEOUT_MS = 10_000;
+
+function getFetchSignal(timeoutMs = DEFAULT_TIMEOUT_MS): AbortSignal {
   if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function') {
     return (AbortSignal as any).timeout(timeoutMs);
   }
   const controller = new AbortController();
   setTimeout(() => controller.abort(new Error('Network request timed out')), timeoutMs);
   return controller.signal;
+}
+
+function isTimeoutOrAbortError(err: any): boolean {
+  if (!err) return false;
+  const name = String(err.name || '');
+  const msg = String(err.message || '').toLowerCase();
+  return name === 'TimeoutError' || name === 'AbortError' || msg.includes('timed out') || msg.includes('aborted');
 }
 
 async function handleResponse<T>(res: Response): Promise<T> {
@@ -182,7 +192,16 @@ async function handleResponse<T>(res: Response): Promise<T> {
   return (data !== null ? data : { success: true }) as T;
 }
 
-export async function apiGet<T = any>(endpoint: string, timeoutMs = 2000): Promise<T> {
+export interface ApiGetOptions {
+  /** Background polls (keep_alive, notifications) never flip the app into offline mode on slow responses. */
+  background?: boolean;
+}
+
+export async function apiGet<T = any>(
+  endpoint: string,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  options: ApiGetOptions = {}
+): Promise<T> {
   try {
     const res = await fetch(resolveApiUrl(endpoint), {
       method: 'GET',
@@ -194,12 +213,11 @@ export async function apiGet<T = any>(endpoint: string, timeoutMs = 2000): Promi
     return await handleResponse<T>(res);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
-      notifyNetworkFailure();
-      // While we already know we are offline the banner owns the messaging:
-      // do not stack a red toast on top of it every poll tick.
-      if (!isKnownOffline()) {
-        dispatchGlobalToast(err?.message || 'Network request failed', 'error');
+      if (!options.background) {
+        notifyNetworkFailure();
       }
+      // Never pop up raw "signal timed out" toasts on GET polls — OfflineStatusBanner
+      // owns offline state once consecutive failures confirm an actual disconnect.
     }
     throw err;
   }
@@ -230,7 +248,7 @@ export async function apiPostDirect<T = any>(
     credentials: 'include',
     headers,
     body: isFormData ? body : JSON.stringify(body ?? {}),
-    signal: isFormData ? undefined : getFetchSignal(options.timeoutMs ?? 2000),
+    signal: isFormData ? undefined : getFetchSignal(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
   });
   return handleResponse<T>(res);
 }
@@ -242,8 +260,8 @@ export async function apiPost<T = any>(endpoint: string, body?: any): Promise<T>
   // write but the response times out, the queued replay is recognised as already applied.
   const mutationId = isReplayable ? generateMutationId() : undefined;
 
-  // If explicitly offline and mutation is not auth/pin or FormData, queue immediately
-  if (!isOnline && isReplayable) {
+  // If offline (browser or connectivity watchdog), queue replayable writes immediately
+  if ((!isOnline || isKnownOffline()) && isReplayable) {
     try {
       store.dispatch(enqueueOfflineMutation({ endpoint, body, mutationId }));
     } catch {
@@ -289,13 +307,13 @@ export async function apiPut<T = any>(endpoint: string, body?: any): Promise<T> 
       credentials: 'include',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify(body ?? {}),
-      signal: getFetchSignal(2000),
+      signal: getFetchSignal(DEFAULT_TIMEOUT_MS),
     });
     return await handleResponse<T>(res);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
       notifyNetworkFailure();
-      if (!isKnownOffline()) {
+      if (!isKnownOffline() && !isTimeoutOrAbortError(err)) {
         dispatchGlobalToast(err?.message || 'Network request failed', 'error');
       }
     }
@@ -309,13 +327,13 @@ export async function apiDelete<T = any>(endpoint: string): Promise<T> {
       method: 'DELETE',
       credentials: 'include',
       headers: { Accept: 'application/json' },
-      signal: getFetchSignal(2000),
+      signal: getFetchSignal(DEFAULT_TIMEOUT_MS),
     });
     return await handleResponse<T>(res);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
       notifyNetworkFailure();
-      if (!isKnownOffline()) {
+      if (!isKnownOffline() && !isTimeoutOrAbortError(err)) {
         dispatchGlobalToast(err?.message || 'Network request failed', 'error');
       }
     }

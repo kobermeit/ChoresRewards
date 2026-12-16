@@ -55,10 +55,10 @@ export const Header: React.FC = () => {
     overdue_count: 0,
   });
 
-  // Notifications polling
+  // Notifications polling (background: slow responses never trigger offline mode)
   useEffect(() => {
     const fetchNotifs = () => {
-      apiGet('notifications')
+      apiGet('notifications', 10000, { background: true })
         .then((res) => {
           if (res?.success) {
             setNotifs({
@@ -74,7 +74,7 @@ export const Header: React.FC = () => {
     fetchNotifs();
     const interval = setInterval(fetchNotifs, 60000);
     return () => clearInterval(interval);
-  }, [data?.chores, adultMode, lastFetchedAt]);
+  }, [adultMode]);
 
 function formatAestDateTime(date: Date | null | undefined): string {
   if (!date) return 'Not yet fetched';

@@ -43,6 +43,11 @@ const migrations: MigrationManifest = {
     const persistedUi = state.ui && typeof state.ui === 'object' ? state.ui : {};
     return { ...state, ui: repairUiState({ ...initialUiState, ...persistedUi }) };
   },
+  3: (state: any) => {
+    if (!state || typeof state !== 'object') return state;
+    const persistedUi = state.ui && typeof state.ui === 'object' ? state.ui : {};
+    return { ...state, ui: repairUiState({ ...initialUiState, ...persistedUi }) };
+  },
 };
 
 /**
@@ -56,7 +61,7 @@ const migrations: MigrationManifest = {
 const persistedReducer = persistReducer(
   {
     key: 'choresrewards',
-    version: 2,
+    version: 3,
     storage,
     whitelist: ['ui'],
     // Bind the root state type explicitly so the reconciler cannot widen it to `unknown`.

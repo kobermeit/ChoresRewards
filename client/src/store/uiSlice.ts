@@ -69,6 +69,11 @@ export interface UiState {
    * Persisted so ticks survive tab navigation, reloads and offline restarts.
    */
   shoppingCheckedOverrides: Record<string, boolean>;
+  /**
+   * Chore completions / undos applied locally while offline (keyed `${date}::${choreId}`).
+   * Persisted so offline chore ticks remain reflected until synced and confirmed by the server.
+   */
+  choreCompletionOverrides: Record<string, boolean>;
 }
 
 /** Stable, collision-free idempotency key for an offline-replayable mutation. */
@@ -113,6 +118,7 @@ export const initialUiState: UiState = {
   offlineQueue: [],
   offlineBannerDismissed: false,
   shoppingCheckedOverrides: {},
+  choreCompletionOverrides: {},
 };
 
 /** Every routable view. Used to reject a bogus `activeView` coming from storage. */
@@ -155,6 +161,7 @@ export function repairUiState<T extends Partial<UiState>>(state: T): T & UiState
     Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 
   if (!asRecord(state.shoppingCheckedOverrides)) state.shoppingCheckedOverrides = {};
+  if (!asRecord(state.choreCompletionOverrides)) state.choreCompletionOverrides = {};
   if (!asRecord(state.activeTimers)) state.activeTimers = {};
   if (!Array.isArray(state.offlineQueue)) state.offlineQueue = [];
 
@@ -295,7 +302,9 @@ const uiSlice = createSlice({
       });
     },
     clearOfflineQueue(state) {
+      repairUiState(state);
       state.offlineQueue = [];
+      state.choreCompletionOverrides = {};
     },
     setOfflineBannerDismissed(state, action: PayloadAction<boolean>) {
       state.offlineBannerDismissed = action.payload;
@@ -315,6 +324,28 @@ const uiSlice = createSlice({
       for (const key of Object.keys(state.shoppingCheckedOverrides)) {
         if (serverChecked[key] === state.shoppingCheckedOverrides[key]) {
           delete state.shoppingCheckedOverrides[key];
+        }
+      }
+    },
+    setChoreCompletionOverride(state, action: PayloadAction<{ key: string; completed: boolean }>) {
+      repairUiState(state);
+      state.choreCompletionOverrides[action.payload.key] = action.payload.completed;
+    },
+    clearChoreCompletionOverride(state, action: PayloadAction<string>) {
+      repairUiState(state);
+      delete state.choreCompletionOverrides[action.payload];
+    },
+    /** Drop local chore overrides once the server agrees (for a given date's chore list). */
+    pruneChoreCompletionOverrides(
+      state,
+      action: PayloadAction<{ date: string; chores: Array<{ id: number; completed?: boolean }> }>
+    ) {
+      repairUiState(state);
+      const { date, chores } = action.payload;
+      for (const c of chores) {
+        const key = `${date}::${c.id}`;
+        if (key in state.choreCompletionOverrides && Boolean(c.completed) === state.choreCompletionOverrides[key]) {
+          delete state.choreCompletionOverrides[key];
         }
       }
     },
@@ -348,5 +379,8 @@ export const {
   setShoppingCheckedOverride,
   clearShoppingCheckedOverride,
   pruneShoppingCheckedOverrides,
+  setChoreCompletionOverride,
+  clearChoreCompletionOverride,
+  pruneChoreCompletionOverrides,
 } = uiSlice.actions;
 export default uiSlice.reducer;

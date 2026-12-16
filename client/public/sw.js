@@ -12,13 +12,13 @@
  * Served from client/public, so it lives at the app base path (Ingress safe).
  * Bump SW_VERSION whenever the caching strategy changes.
  */
-const SW_VERSION = 'cr-v2';
+const SW_VERSION = 'cr-v3';
 const SHELL_CACHE = `${SW_VERSION}-shell`;
 const ASSET_CACHE = `${SW_VERSION}-asset`;
 const API_CACHE = `${SW_VERSION}-api`;
 
-const NAV_TIMEOUT_MS = 3500;
-const API_TIMEOUT_MS = 3500;
+const NAV_TIMEOUT_MS = 6000;
+const API_TIMEOUT_MS = 8000;
 
 const SCOPE_URL = self.registration.scope;
 const INDEX_URL = new URL('index.html', SCOPE_URL).href;
