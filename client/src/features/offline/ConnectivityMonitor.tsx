@@ -19,7 +19,7 @@ import { resolveApiUrl } from '../../api';
 
 type ProbeResult = 'ok' | 'offline' | 'auth-required';
 
-const PROBE_TIMEOUT_MS = 8000;
+const PROBE_TIMEOUT_MS = 10000;
 const MAX_BACKOFF_MS = 15000;
 const AUTH_RELOAD_GUARD_MS = 60000;
 
@@ -52,15 +52,21 @@ async function probeHomeAssistant(): Promise<ProbeResult> {
 export const ConnectivityMonitor: React.FC = () => {
   const dispatch = useAppDispatch();
   const status = useAppSelector((state) => state.connectivity.status);
+  const hideOfflineNotices = useAppSelector((state) => Boolean(state.ui.hideOfflineNotices));
   const queueLength = useAppSelector((state) => state.ui.offlineQueue.length);
   const { refresh, showToast } = useApp();
 
   const statusRef = useRef(status);
+  const hideOfflineNoticesRef = useRef(hideOfflineNotices);
   const queueLengthRef = useRef(queueLength);
 
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  useEffect(() => {
+    hideOfflineNoticesRef.current = hideOfflineNotices;
+  }, [hideOfflineNotices]);
 
   useEffect(() => {
     queueLengthRef.current = queueLength;
@@ -73,7 +79,9 @@ export const ConnectivityMonitor: React.FC = () => {
         dispatch(markOnline());
         // With queued changes the sync manager owns the message + refresh.
         if (wasOffline && queueLengthRef.current === 0) {
-          showToast('Back online — reconnected to Family Hub', { type: 'success' });
+          if (!hideOfflineNoticesRef.current) {
+            showToast('Back online — reconnected to Family Hub', { type: 'success' });
+          }
           await refresh();
         }
         return true;
@@ -96,20 +104,35 @@ export const ConnectivityMonitor: React.FC = () => {
     [dispatch, refresh, showToast]
   );
 
+  const probeInFlightRef = useRef<Promise<void> | null>(null);
+
   const runProbe = useCallback(async () => {
-    await handleProbeResult(await probeHomeAssistant());
+    if (probeInFlightRef.current) return probeInFlightRef.current;
+    const p = (async () => {
+      try {
+        await handleProbeResult(await probeHomeAssistant());
+      } finally {
+        probeInFlightRef.current = null;
+      }
+    })();
+    probeInFlightRef.current = p;
+    return p;
   }, [handleProbeResult]);
 
   // Wake / reconnect triggers
   useEffect(() => {
-    const handleOnline = () => void runProbe();
+    const handleOnline = () => {
+      if (statusRef.current === 'offline') void runProbe();
+    };
     const handleOffline = () => dispatch(markOffline());
     const handleWake = () => {
       if (document.hidden) return;
-      void runProbe();
+      // When already online, AppContext's focus/visibility bootstrap refresh already verifies connectivity.
+      // Only fire an immediate /api/ping probe when recovering from offline.
+      if (statusRef.current === 'offline') void runProbe();
     };
     const handleVisibility = () => {
-      if (!document.hidden) void runProbe();
+      if (!document.hidden && statusRef.current === 'offline') void runProbe();
     };
     const handleManualProbe = () => void runProbe();
 

@@ -281,47 +281,92 @@ export const AppProvider: React.FC<{
   const lastFetchedAtRef = useRef<Date | null>(null);
   const lastActiveTimestampRef = useRef<number>(Date.now());
   const activeDateRef = useRef<string>(new Date().toISOString().slice(0, 10));
+  const refreshInFlightRef = useRef<Promise<void> | null>(null);
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef<boolean>(true);
 
-  const refresh = useCallback(async (showOverlay = false) => {
-    let syncTimer: any = null;
-    if (showOverlay) {
-      setIsSyncing(true);
-      // Hard cap: Never block the screen for more than 2 seconds
-      syncTimer = setTimeout(() => setIsSyncing(false), 2000);
+  const scheduleNextPoll = useCallback((triggerRefresh: () => void) => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
     }
-    try {
-      // Generous timeout: on wake from sleep / weak mobile signal the radio can take
-      // several seconds, and the service worker needs ~3.5s to fall back to its
-      // offline snapshot. Aborting at 2s threw away a perfectly recoverable load.
-      const res = await apiGet<BootstrapData>('bootstrap', 8000);
-      if (res && res.success) {
-        setData(res);
-        const fetchDate = new Date();
-        setLastFetchedAt(fetchDate);
-        lastFetchedAtRef.current = fetchDate;
-        if (res.auth?.active_user) {
-          setActiveUser(res.auth.active_user);
-          if (res.auth.active_user.role === 'parent') {
+    if (!isMountedRef.current) return;
+    pollTimerRef.current = setTimeout(() => {
+      pollTimerRef.current = null;
+      if (!isMountedRef.current) return;
+      if (!document.hidden) {
+        triggerRefresh();
+      } else {
+        scheduleNextPoll(triggerRefresh);
+      }
+    }, 20 * 1000);
+  }, []);
+
+  const refresh = useCallback((showOverlay = false): Promise<void> => {
+    // Coalesce overlapping callers (e.g. visibilitychange + focus firing together, or poll + mutation)
+    if (refreshInFlightRef.current) {
+      return refreshInFlightRef.current;
+    }
+
+    // Cancel any pending poll timer while a refresh is actively running; it will be
+    // rescheduled for 20s after this request finishes so polls never stack or race.
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+
+    const run = (async () => {
+      let syncTimer: any = null;
+      if (showOverlay) {
+        setIsSyncing(true);
+        // Hard cap: Never block the screen for more than 2 seconds
+        syncTimer = setTimeout(() => setIsSyncing(false), 2000);
+      }
+      try {
+        // Use apiGet's default timeout (10s > sw.js 8s) so the client never aborts
+        // before the service worker can fall back to its offline snapshot.
+        const res = await apiGet<BootstrapData>('bootstrap');
+        // Guard against partial/empty responses ever wiping live household state in memory
+        const isValidBootstrap =
+          Boolean(res && res.success) &&
+          (Boolean(res.needs_setup) || (Array.isArray(res.family) && Boolean(res.shopping || res.shopping_list)));
+        if (isValidBootstrap) {
+          setData(res);
+          const fetchDate = new Date();
+          setLastFetchedAt(fetchDate);
+          lastFetchedAtRef.current = fetchDate;
+          if (res.auth?.active_user) {
+            setActiveUser(res.auth.active_user);
+            if (res.auth.active_user.role === 'parent') {
+              setAdultMode(true);
+            }
+          } else if (res.auth?.adult_mode) {
             setAdultMode(true);
           }
-        } else if (res.auth?.adult_mode) {
-          setAdultMode(true);
+          activeDateRef.current = new Date().toISOString().slice(0, 10);
         }
-        activeDateRef.current = new Date().toISOString().slice(0, 10);
+      } catch (err) {
+        // Expected while offline: the banner already tells the story.
+        if (!isKnownOffline()) {
+          console.error('Failed to load bootstrap data:', err);
+        }
+      } finally {
+        refreshInFlightRef.current = null;
+        setLoading(false);
+        if (showOverlay) {
+          if (syncTimer) clearTimeout(syncTimer);
+          setTimeout(() => setIsSyncing(false), 250);
+        }
+        // Schedule the next poll 20s AFTER this call finishes (chained setTimeout, never fixed setInterval)
+        scheduleNextPoll(() => {
+          void refresh(false);
+        });
       }
-    } catch (err) {
-      // Expected while offline: the banner already tells the story.
-      if (!isKnownOffline()) {
-        console.error('Failed to load bootstrap data:', err);
-      }
-    } finally {
-      setLoading(false);
-      if (showOverlay) {
-        if (syncTimer) clearTimeout(syncTimer);
-        setTimeout(() => setIsSyncing(false), 250);
-      }
-    }
-  }, [setAdultMode]);
+    })();
+
+    refreshInFlightRef.current = run;
+    return run;
+  }, [setAdultMode, scheduleNextPoll]);
 
   /**
    * A seasonal/event window opens and closes by itself, so the cached selection must
@@ -343,6 +388,7 @@ export const AppProvider: React.FC<{
   }, []);
 
   useEffect(() => {
+    isMountedRef.current = true;
     refresh();
     apiGet<{ success: boolean; sounds: Array<{ url: string }> }>('sounds')
       .then((res) => {
@@ -351,13 +397,6 @@ export const AppProvider: React.FC<{
         }
       })
       .catch(() => {});
-
-    // Multi-device poll every 20 seconds when visible
-    const interval = setInterval(() => {
-      if (!document.hidden) {
-        refresh();
-      }
-    }, 20 * 1000);
 
     // Midnight rollover & stale-focus watcher (like Slack / Discord)
     const checkMidnightAndStaleness = () => {
@@ -421,7 +460,11 @@ export const AppProvider: React.FC<{
     }, 60 * 1000);
 
     return () => {
-      clearInterval(interval);
+      isMountedRef.current = false;
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       clearInterval(watchdogInterval);
       clearInterval(midnightInterval);
       document.removeEventListener('visibilitychange', checkMidnightAndStaleness);

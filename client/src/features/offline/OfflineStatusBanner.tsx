@@ -22,6 +22,7 @@ export const OfflineStatusBanner: React.FC = () => {
   const dispatch = useAppDispatch();
   const status = useAppSelector((state) => state.connectivity.status);
   const dismissed = useAppSelector((state) => state.ui.offlineBannerDismissed);
+  const hideOfflineNotices = useAppSelector((state) => Boolean(state.ui.hideOfflineNotices));
   const queueLength = useAppSelector((state) => state.ui.offlineQueue.length);
   const servedFromCacheAt = useAppSelector((state) => state.connectivity.servedFromCacheAt);
   const { confirm, showToast } = useApp();
@@ -56,6 +57,7 @@ export const OfflineStatusBanner: React.FC = () => {
     showToast('Discarded unsynced change(s)', { type: 'info' });
   }, [confirm, dispatch, queueLength, showToast]);
 
+  if (hideOfflineNotices) return null;
   if (!isOffline && queueLength === 0) return null;
 
   const savedLabel = `${queueLength} saved change${queueLength === 1 ? '' : 's'}`;

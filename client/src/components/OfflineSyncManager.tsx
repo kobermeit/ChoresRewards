@@ -34,6 +34,7 @@ const REPLAY_TIMEOUT_MS = 20_000;
 export const OfflineSyncManager: React.FC = () => {
   const dispatch = useAppDispatch();
   const queue = useAppSelector((state) => state.ui.offlineQueue || []);
+  const hideOfflineNotices = useAppSelector((state) => Boolean(state.ui.hideOfflineNotices));
   const status = useAppSelector((state) => state.connectivity.status);
   const { refresh, showToast } = useApp();
   const isFlushingRef = useRef(false);
@@ -92,7 +93,9 @@ export const OfflineSyncManager: React.FC = () => {
     }
 
     if (syncedCount > 0) {
-      showToast(`Back online — synced ${syncedCount} offline change${syncedCount > 1 ? 's' : ''}!`);
+      if (!hideOfflineNotices) {
+        showToast(`Back online — synced ${syncedCount} offline change${syncedCount > 1 ? 's' : ''}!`);
+      }
       await refresh();
     }
     if (droppedCount > 0) {
@@ -102,7 +105,7 @@ export const OfflineSyncManager: React.FC = () => {
       );
       await refresh();
     }
-  }, [queue, status, dispatch, refresh, showToast]);
+  }, [queue, status, hideOfflineNotices, dispatch, refresh, showToast]);
 
   // Drop anything that went stale while this device was asleep / closed.
   useEffect(() => {

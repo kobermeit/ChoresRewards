@@ -154,12 +154,14 @@ function isTimeoutOrAbortError(err: any): boolean {
   return name === 'TimeoutError' || name === 'AbortError' || msg.includes('timed out') || msg.includes('aborted');
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
+async function handleResponse<T>(res: Response, requireJson = false): Promise<T> {
   let data: any = null;
+  let jsonFailed = false;
   try {
     data = await res.json();
   } catch {
     data = null;
+    jsonFailed = true;
   }
 
   if (!res.ok || (data && typeof data === 'object' && data.success === false)) {
@@ -175,6 +177,12 @@ async function handleResponse<T>(res: Response): Promise<T> {
       dispatchGlobalToast(errorMsg, 'error');
     }
     throw new ApiError(errorMsg, res.status, data);
+  }
+
+  if (res.status !== 204 && requireJson && (jsonFailed || data === null || typeof data !== 'object')) {
+    // Never fabricate `{ success: true }` for a truncated/empty GET payload (e.g. dropped mobile stream)
+    // — doing so would overwrite valid client state with an empty object.
+    throw new Error('Empty or invalid JSON response');
   }
 
   if (res.headers.get(CACHE_MARKER_HEADER) === '1') {
@@ -210,7 +218,7 @@ export async function apiGet<T = any>(
       headers: { Accept: 'application/json' },
       signal: getFetchSignal(timeoutMs),
     });
-    return await handleResponse<T>(res);
+    return await handleResponse<T>(res, true);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
       if (!options.background) {
@@ -309,7 +317,7 @@ export async function apiPut<T = any>(endpoint: string, body?: any): Promise<T> 
       body: JSON.stringify(body ?? {}),
       signal: getFetchSignal(DEFAULT_TIMEOUT_MS),
     });
-    return await handleResponse<T>(res);
+    return await handleResponse<T>(res, true);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
       notifyNetworkFailure();
@@ -329,7 +337,7 @@ export async function apiDelete<T = any>(endpoint: string): Promise<T> {
       headers: { Accept: 'application/json' },
       signal: getFetchSignal(DEFAULT_TIMEOUT_MS),
     });
-    return await handleResponse<T>(res);
+    return await handleResponse<T>(res, true);
   } catch (err: any) {
     if (!(err instanceof ApiError)) {
       notifyNetworkFailure();

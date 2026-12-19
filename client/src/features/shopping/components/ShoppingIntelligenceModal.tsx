@@ -324,6 +324,7 @@ export const ShoppingIntelligenceModal: React.FC<ShoppingIntelligenceModalProps>
       title="Smart Shopping Hub"
       icon="fas fa-cart-shopping"
       maxWidth={820}
+      className="shopping-intel-modal"
       footer={
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: 10 }}>
           <span style={{ fontSize: '0.84rem', color: 'rgba(255,255,255,0.6)' }}>
@@ -360,7 +361,7 @@ export const ShoppingIntelligenceModal: React.FC<ShoppingIntelligenceModalProps>
         </div>
       }
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, flex: '1 1 auto', minHeight: 0 }}>
         {/* Unified 4-Tab Bar */}
         <div
           style={{
@@ -371,6 +372,7 @@ export const ShoppingIntelligenceModal: React.FC<ShoppingIntelligenceModalProps>
             borderRadius: 12,
             background: 'rgba(0, 0, 0, 0.35)',
             border: '1px solid rgba(255, 255, 255, 0.1)',
+            flexShrink: 0,
           }}
         >
           {tabs.map((t) => {
@@ -417,7 +419,7 @@ export const ShoppingIntelligenceModal: React.FC<ShoppingIntelligenceModalProps>
         </div>
 
         {/* Filter Toolbar: Search + Staples Toggle (Catalog) + Shared StoreSelector + Select All */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0 }}>
           <SearchInput
             placeholder={`Search ${activeTab}…`}
             value={searchTerm}
@@ -500,8 +502,11 @@ export const ShoppingIntelligenceModal: React.FC<ShoppingIntelligenceModalProps>
 
         {/* Compact Tall Table Container with Sticky Grid-Aligned Sortable Headers */}
         <div
+          className="shopping-intel-table-scroll"
           style={{
-            maxHeight: 'min(540px, 58vh)',
+            flex: '1 1 auto',
+            minHeight: 0,
+            maxHeight: 540,
             overflowY: 'auto',
             borderRadius: 'var(--radius-md, 8px)',
             border: '1px solid rgba(255,255,255,0.1)',

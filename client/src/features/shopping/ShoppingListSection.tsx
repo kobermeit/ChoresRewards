@@ -113,14 +113,14 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
     if (!trimmed) return;
     try {
       const storeToUse = shoppingStore || preferredStore || stores[0]?.id || 'aldi';
-      await apiPost('add_general_shopping_item', {
+      const res = await apiPost<{ success?: boolean; offline?: boolean }>('add_general_shopping_item', {
         name: trimmed,
         qty: qty || '',
         store: storeToUse,
       });
       const storeName = stores.find((s) => s.id === storeToUse)?.name || storeToUse;
       showToast(`Added "${trimmed}" to ${storeName}`);
-      await refresh();
+      if (!res?.offline) await refresh();
     } catch (err: any) {
       showToast(err?.message || 'Failed to add item', { type: 'error' });
     }
@@ -132,14 +132,14 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
     const item = storeItems.find((i) => i.name === itemName);
     const qty = item?.qty || '';
     try {
-      await apiPost('add_general_shopping_item', {
+      const res = await apiPost<{ success?: boolean; offline?: boolean }>('add_general_shopping_item', {
         name: itemName,
         qty: qty,
         store: storeId,
       });
       const storeName = stores.find((s) => s.id === storeId)?.name || storeId;
       showToast(`Added "${itemName}"${qty ? ` (${qty})` : ''} to ${storeName}`);
-      await refresh();
+      if (!res?.offline) await refresh();
     } catch (err: any) {
       showToast(err?.message || 'Failed to add item', { type: 'error' });
     }
@@ -147,14 +147,14 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
 
   const handleToggleShopCheck = async (itemKey: string, currentChecked: boolean) => {
     const nextState = !currentChecked;
-    // Optimistic instantaneous UI update (0ms lag, works offline, survives navigation)
+    // Optimistic instantaneous UI update (0ms lag, works offline, survives navigation).
+    // No bootstrap refresh per tap — the 20s poll and offline sync reconcile in the background.
     dispatch(setShoppingCheckedOverride({ key: itemKey, checked: nextState }));
     try {
       await apiPost('update_shopping_item', {
         key: itemKey,
         checked: nextState,
       });
-      await refresh();
     } catch {
       // Revert if explicitly rejected by the server
       dispatch(setShoppingCheckedOverride({ key: itemKey, checked: currentChecked }));
@@ -163,27 +163,27 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
 
   const handleUpdateQuantity = async (key: string, qtyVal: string) => {
     try {
-      await apiPost('update_shopping_item', { key, qty: qtyVal });
-      await refresh();
+      const res = await apiPost<{ success?: boolean; offline?: boolean }>('update_shopping_item', { key, qty: qtyVal });
+      if (!res?.offline) await refresh();
     } catch {
       // ignore
     }
   };
 
   const handleRemoveGeneralItem = async (itemName: string, itemId?: string) => {
-    await apiPost('remove_shopping_item', {
+    const res = await apiPost<{ success?: boolean; offline?: boolean }>('remove_shopping_item', {
       id: itemId,
       name: itemName,
       source: 'general',
     });
-    await refresh();
+    if (!res?.offline) await refresh();
   };
 
   const handleArchiveChecked = async () => {
     try {
-      const res = await apiPost<{ success: boolean; archived_count: number }>('shopping/archive_checked', {});
+      const res = await apiPost<{ success: boolean; archived_count: number; offline?: boolean }>('shopping/archive_checked', {});
       showToast(`Archived ${res.archived_count || 'checked'} items as purchased! Recorded to history.`);
-      await refresh();
+      if (!res?.offline) await refresh();
     } catch (err: any) {
       showToast(err?.message || 'Failed to archive checked items', { type: 'error' });
     }
@@ -198,16 +198,16 @@ export const ShoppingListSection: React.FC<ShoppingListSectionProps> = ({
     });
     if (!ok) return;
     const nextStores = stores.filter((s) => s.id !== store.id);
-    await apiPost('save_shopping_stores', { stores: nextStores });
-    await refresh();
+    const res = await apiPost<{ success?: boolean; offline?: boolean }>('save_shopping_stores', { stores: nextStores });
+    if (!res?.offline) await refresh();
   };
 
   const handleSaveNewStore = async (store: { id: string; name: string; icon: string }) => {
     const nextStores = [...stores, store];
-    await apiPost('save_shopping_stores', { stores: nextStores });
+    const res = await apiPost<{ success?: boolean; offline?: boolean }>('save_shopping_stores', { stores: nextStores });
     setShoppingStore(store.id);
     showToast(`Added store "${store.name}"`, { type: 'success' });
-    await refresh();
+    if (!res?.offline) await refresh();
   };
 
   return (

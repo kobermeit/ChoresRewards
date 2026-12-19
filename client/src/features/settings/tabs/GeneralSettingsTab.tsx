@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../../context/AppContext';
+import { useUiPref } from '../../../hooks/useSettings';
 import { apiGet, apiPost } from '../../../api';
 import { Button, Input, Select } from '../../../components/ui';
 
@@ -13,6 +14,7 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
   onSettingsUpdated,
 }) => {
   const { data, refresh, showToast } = useApp();
+  const [hideOfflineNotices, setHideOfflineNotices] = useUiPref('hideOfflineNotices');
   const [tz, setTz] = useState('Australia/Brisbane');
   const [dailyResetHour, setDailyResetHour] = useState('0');
   const [rewardSys, setRewardSys] = useState<'points' | 'cash'>('points');
@@ -231,6 +233,52 @@ export const GeneralSettingsTab: React.FC<GeneralSettingsTabProps> = ({
             </div>
           )}
         </div>
+
+        {/* Device-Local Connectivity Preference */}
+        <label
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 12,
+            padding: '12px 14px',
+            borderRadius: 12,
+            background: 'rgba(255, 255, 255, 0.05)',
+            border: '1px solid rgba(255, 255, 255, 0.12)',
+            cursor: 'pointer',
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>
+              <i className="fas fa-wifi" style={{ marginRight: 8, color: '#38bdf8' }} />
+              Hide Offline &amp; Sync Notices
+              <span
+                style={{
+                  marginLeft: 8,
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  padding: '2px 7px',
+                  borderRadius: 999,
+                  background: 'rgba(56, 189, 248, 0.16)',
+                  color: '#7dd3fc',
+                  border: '1px solid rgba(56, 189, 248, 0.3)',
+                  verticalAlign: 'middle',
+                }}
+              >
+                This Device
+              </span>
+            </div>
+            <div style={{ fontSize: '0.78rem', opacity: 0.75, marginTop: 2 }}>
+              Silently queue and sync offline changes without showing &ldquo;Working offline&rdquo;, &ldquo;Syncing&rdquo;, or &ldquo;Back online&rdquo; notices on this device.
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={Boolean(hideOfflineNotices)}
+            onChange={(e) => setHideOfflineNotices(e.target.checked)}
+            style={{ width: 20, height: 20, accentColor: '#38bdf8', flexShrink: 0, cursor: 'pointer' }}
+          />
+        </label>
 
         <Button
           type="submit"

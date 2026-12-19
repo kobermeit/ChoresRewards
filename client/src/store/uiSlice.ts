@@ -64,6 +64,8 @@ export interface UiState {
   offlineQueue: QueuedOfflineMutation[];
   /** User collapsed the offline banner down to the compact pill. Reset on reconnect. */
   offlineBannerDismissed: boolean;
+  /** Device pref: hide offline / syncing banners and reconnected / synced toasts on this device. */
+  hideOfflineNotices: boolean;
   /**
    * Shopping ticks applied locally but not yet confirmed by the server.
    * Persisted so ticks survive tab navigation, reloads and offline restarts.
@@ -117,6 +119,7 @@ export const initialUiState: UiState = {
   activeTimers: {},
   offlineQueue: [],
   offlineBannerDismissed: false,
+  hideOfflineNotices: false,
   shoppingCheckedOverrides: {},
   choreCompletionOverrides: {},
 };
@@ -167,6 +170,7 @@ export function repairUiState<T extends Partial<UiState>>(state: T): T & UiState
 
   // Primitives
   if (typeof state.offlineBannerDismissed !== 'boolean') state.offlineBannerDismissed = false;
+  if (typeof state.hideOfflineNotices !== 'boolean') state.hideOfflineNotices = false;
   if (typeof state.sideNavCollapsed !== 'boolean') state.sideNavCollapsed = false;
   if (typeof state.headerMinimized !== 'boolean') state.headerMinimized = false;
   if (typeof state.hideCompletedChores !== 'boolean') state.hideCompletedChores = false;
@@ -309,6 +313,9 @@ const uiSlice = createSlice({
     setOfflineBannerDismissed(state, action: PayloadAction<boolean>) {
       state.offlineBannerDismissed = action.payload;
     },
+    setHideOfflineNotices(state, action: PayloadAction<boolean>) {
+      state.hideOfflineNotices = action.payload;
+    },
     setShoppingCheckedOverride(state, action: PayloadAction<{ key: string; checked: boolean }>) {
       repairUiState(state);
       state.shoppingCheckedOverrides[action.payload.key] = action.payload.checked;
@@ -376,6 +383,7 @@ export const {
   dropExpiredOfflineMutations,
   clearOfflineQueue,
   setOfflineBannerDismissed,
+  setHideOfflineNotices,
   setShoppingCheckedOverride,
   clearShoppingCheckedOverride,
   pruneShoppingCheckedOverrides,
